@@ -39,16 +39,16 @@ class GateTests(unittest.TestCase):
         self.gate = qs.KeyGate(self.inner, KEY)
 
     def test_protected_paths_need_the_key(self):
-        for path in ("/quantize", "/plan", "/jobs", "/jobs/abc123"):
+        for path in ("/quantize", "/plan", "/jobs", "/jobs/abc123", "/artifacts/x"):
             self.assertEqual(request(self.gate, path), 401, path)
             self.assertEqual(request(self.gate, path, key="wrong-key"), 401, path)
             self.assertEqual(request(self.gate, path, key=""), 401, path)
         self.assertEqual(self.inner.paths, [])
 
     def test_correct_key_gets_through(self):
-        for path in ("/quantize", "/plan", "/jobs", "/jobs/abc123"):
+        for path in ("/quantize", "/plan", "/jobs", "/jobs/abc123", "/artifacts/x"):
             self.assertEqual(request(self.gate, path, key=KEY), 200, path)
-        self.assertEqual(len(self.inner.paths), 4)
+        self.assertEqual(len(self.inner.paths), 5)
 
     def test_key_prefix_and_extension_are_rejected(self):
         self.assertEqual(request(self.gate, "/plan", key=KEY[:-1]), 401)
