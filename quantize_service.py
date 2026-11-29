@@ -52,7 +52,8 @@ def _fetch_raw(model_id):
     files = {s.rfilename: (s.size or 0) for s in info.siblings}
     st = {n: s for n, s in files.items() if n.endswith(".safetensors")}
     pk = {n: s for n, s in files.items() if n.endswith((".bin", ".pt", ".pth", ".pkl"))}
-    cfg = json.load(open(hf_hub_download(model_id, "config.json")))
+    with open(hf_hub_download(model_id, "config.json")) as f:
+        cfg = json.load(f)
     params = None
     if getattr(info, "safetensors", None) and info.safetensors.total:
         params = info.safetensors.total
@@ -157,10 +158,12 @@ def verify_artifact(artifact_dir, expected_sha256):
 # ---------------- service ----------------
 from fastapi import FastAPI
 from pydantic import BaseModel
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
 from budget_planner import plan_from_memory
 
 app = FastAPI(title="Quantize-as-a-tool")
+ARTIFACT_ROOT = os.environ.get("ARTIFACT_ROOT", "/content/artifacts")
 gpu_lock = threading.Lock()
 
 class Req(BaseModel):
@@ -174,9 +177,13 @@ def quantize_endpoint(req: Req):
     if not insp["safe_to_proceed"]:
         return {"status": "REFUSED", "flags": insp["flags"]}
     bits = int(req.bits) if req.bits in ("4", "8") else "auto"
-    out_dir = f"/content/artifacts/{req.model_id.replace('/', '_')}_{req.accuracy_budget_pct}"
+    out_dir = f"{ARTIFACT_ROOT}/{req.model_id.replace('/', '_')}_{req.accuracy_budget_pct}"
     with gpu_lock:
-        return sign_report(quantize_smart(req.model_id, req.accuracy_budget_pct, bits, out_dir))
+        result = quantize_smart(req.model_id, req.accuracy_budget_pct, bits, out_dir)
+        if result.get("artifact_dir"):
+            # Inside the signed report, so a caller knows which folder the receipt covers.
+            result["artifact_id"] = os.path.basename(result["artifact_dir"])
+        return sign_report(result)
 
 @app.get("/health")
 def health():
@@ -193,11 +200,48 @@ def plan_endpoint(req: PlanReq):
     return sign_report(plan_from_memory(mem_load(), req.accuracy_budget_pct,
                                         req.max_size_gb, req.model_ids))
 
+import re
+import tempfile
+import zipfile
+
+_ARTIFACT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
+
+def _artifact_folder(artifact_id):
+    """Map an artifact id to a folder directly inside ARTIFACT_ROOT, or None."""
+    if not _ARTIFACT_ID.match(artifact_id or ""):
+        return None
+    root = os.path.realpath(ARTIFACT_ROOT)
+    path = os.path.realpath(os.path.join(root, artifact_id))
+    if os.path.dirname(path) != root or not os.path.isdir(path):
+        return None
+    return path
+
+def _zip_folder(folder):
+    """Plain (uncompressed) zip of the folder's files; weights do not compress."""
+    fd, tmp = tempfile.mkstemp(suffix=".zip")
+    os.close(fd)
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+        for name in sorted(os.listdir(folder)):
+            full = os.path.join(folder, name)
+            if os.path.isfile(full) and not os.path.islink(full):
+                z.write(full, arcname=name)
+    return tmp
+
+@app.get("/artifacts/{artifact_id}")
+def download_artifact(artifact_id: str):
+    """Download a finished artifact (weights, config, tokenizer) as a zip."""
+    folder = _artifact_folder(artifact_id)
+    if folder is None:
+        return JSONResponse({"status": "NOT_FOUND"}, status_code=404)
+    tmp = _zip_folder(folder)
+    return FileResponse(tmp, media_type="application/zip", filename=f"{artifact_id}.zip",
+                        background=BackgroundTask(os.remove, tmp))
+
 class KeyGate:
     def __init__(self, inner, key):
         self.inner, self.key = inner, key.encode()
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and (scope["path"] in ("/quantize", "/plan") or scope["path"].startswith("/jobs")):
+        if scope["type"] == "http" and (scope["path"] in ("/quantize", "/plan") or scope["path"].startswith(("/jobs", "/artifacts"))):
             supplied = dict(scope["headers"]).get(b"x-api-key", b"")
             if not secrets.compare_digest(supplied, self.key):
                 await JSONResponse({"status": "UNAUTHORIZED"}, status_code=401)(scope, receive, send)
@@ -238,10 +282,12 @@ KEY_PATH = os.environ.get("SIGNING_KEY_PATH", "/content/signing_key.pem")
 
 def _load_signing_key():
     if os.path.exists(KEY_PATH):
-        return serialization.load_pem_private_key(open(KEY_PATH, "rb").read(), password=None)
+        with open(KEY_PATH, "rb") as f:
+            return serialization.load_pem_private_key(f.read(), password=None)
     k = Ed25519PrivateKey.generate()
-    open(KEY_PATH, "wb").write(k.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    with open(KEY_PATH, "wb") as f:
+        f.write(k.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     return k
 
 _SIGN_KEY = _load_signing_key()
@@ -267,7 +313,8 @@ def public_key():
 def start_service(port=8000, tunnel=True):
     import uvicorn
     key = secrets.token_urlsafe(24)
-    open("/content/api_key.txt", "w").write(key)
+    with open("/content/api_key.txt", "w") as f:
+        f.write(key)
     server = uvicorn.Server(uvicorn.Config(KeyGate(app, key), host="127.0.0.1", port=port, log_level="warning"))
     threading.Thread(target=server.run, daemon=True).start()
     time.sleep(4)
@@ -275,5 +322,6 @@ def start_service(port=8000, tunnel=True):
     if tunnel:
         from pycloudflared import try_cloudflare
         url = try_cloudflare(port=port).tunnel
-        open("/content/public_url.txt", "w").write(url)
+        with open("/content/public_url.txt", "w") as f:
+            f.write(url)
     return server, key, url

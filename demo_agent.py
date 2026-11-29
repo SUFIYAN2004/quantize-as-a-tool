@@ -6,13 +6,16 @@ accepting at most 8% perplexity loss. The agent
   2. checks the plan's signature,
   3. requests the chosen model as a job and polls it,
   4. checks the receipt (signature, budget, size, model) before deciding,
-  5. shows that a tampered receipt is rejected.
+  5. shows that a tampered receipt is rejected,
+  6. downloads the artifact and checks its weights against the signed hash,
+  7. shows that a single changed byte in the downloaded weights is caught.
 
 Settings (environment variables, all optional):
   QUANTIZE_URL         default http://127.0.0.1:8000
   QUANTIZE_API_KEY     default: read from /content/api_key.txt
   TRUSTED_PUBLIC_KEY   pin the signing key in advance (recommended)
   BUDGET_PCT, MAX_SIZE_GB   default 8 and 1.0
+  DOWNLOAD_DIR         where the artifact goes (default /content/downloads on Colab, else ./downloads)
 """
 import copy
 import os
@@ -20,13 +23,15 @@ import sys
 import time
 
 import requests
-from verify_report import verify_report
+from agent_client import download_artifact
+from verify_report import verify_artifact_folder, verify_report
 
 BASE = os.environ.get("QUANTIZE_URL", "http://127.0.0.1:8000").rstrip("/")
 KEY = os.environ.get("QUANTIZE_API_KEY") or open("/content/api_key.txt").read().strip()
 BUDGET = float(os.environ.get("BUDGET_PCT", 8.0))
 MAX_GB = float(os.environ.get("MAX_SIZE_GB", 1.0))
 H = {"X-API-Key": KEY}
+DEST = os.environ.get("DOWNLOAD_DIR", "/content/downloads" if os.path.isdir("/content") else "downloads")
 
 
 def say(msg=""):
@@ -96,6 +101,7 @@ checks = {
     f"quality loss within {BUDGET}%": stats.get("ppl_increase_pct", 1e9) <= BUDGET,
     f"size within {MAX_GB} GB": stats.get("size_gb", 1e9) <= MAX_GB,
     "artifact hash present": bool(receipt.get("artifact_sha256")),
+    "artifact id present": bool(receipt.get("artifact_id")),
 }
 say("\n4. Receipt checks:")
 for name, ok in checks.items():
@@ -111,3 +117,24 @@ forged = copy.deepcopy(receipt)
 forged["winner_stats"]["size_gb"] = 0.3
 say(f"\n5. Forged receipt (size edited to 0.3 GB) accepted? "
     f"{verify_report(forged, trusted)}   <- must be False")
+
+# --- 6. download and verify ---
+say("\n6. Downloading the artifact and checking it against the signed hash ...")
+got = download_artifact(BASE, KEY, receipt, trusted, DEST)
+if got["status"] != "OK":
+    stop(f"download failed: {got['reason']}")
+say(f"   OK: {got['bytes'] / 1e6:.0f} MB into {got['path']}")
+say(f"   weights sha256 matches the receipt: {got['artifact_sha256'][:16]}...")
+
+# --- 7. one changed byte is caught ---
+weights = next(os.path.join(got["path"], n) for n in sorted(os.listdir(got["path"])) if n.endswith(".safetensors"))
+with open(weights, "r+b") as f:
+    original = f.read(1)
+    f.seek(0)
+    f.write(bytes([original[0] ^ 1]))
+caught = not verify_artifact_folder(got["path"], receipt, trusted)
+with open(weights, "r+b") as f:
+    f.write(original)
+restored = verify_artifact_folder(got["path"], receipt, trusted)
+say(f"\n7. One byte changed in the downloaded weights: caught? {caught}   <- must be True")
+say(f"   Byte restored, weights verify again? {restored}")

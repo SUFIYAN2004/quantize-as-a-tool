@@ -82,7 +82,7 @@ QUANTIZE_URL=https://quantize.example.com QUANTIZE_API_KEY=... python mcp_server
 
 - Run **one** container and one worker. The GPU lock and the job table are per process.
 - Large models are refused above 3B parameters, which keeps requests inside a 16 GB GPU.
-- Each request writes its artifact to `/content/artifacts/`. Delete old ones when disk fills up.
+- Each request writes its artifact to `/content/artifacts/`. Delete old ones when disk fills up. `GET /artifacts/{id}` builds a temporary zip the size of the artifact in the system temp folder, so keep that much free space.
 - `GET /docs`, `GET /health` and `GET /public-key` are open. `/quantize` and `/jobs` require the key.
 
 ## If the build fails
