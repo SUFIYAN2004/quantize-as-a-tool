@@ -66,6 +66,7 @@ flowchart LR
 | Plan before you spend | `POST /plan` answers "which known models fit my size and quality limits?" from the cache, with no GPU, so an agent can decide before it asks for a job |
 | Async jobs | `POST /jobs` returns a job ID instantly and `GET /jobs/{id}` reports progress, so long runs never hit a tunnel timeout |
 | Per-request output | Each request writes to its own artifact folder |
+| Artifact download | `GET /artifacts/{artifact_id}` returns the finished model as a zip. The `artifact_id` is inside the signed receipt, and a client can check the downloaded weights against the receipt's SHA-256 |
 | Verification | Result includes size, perplexity change and artifact SHA-256 |
 | Signed reports | Every `SUCCESS` or `NO_CONFIG_MET_BUDGET` result is signed with Ed25519, and the public key is served at `GET /public-key` |
 
@@ -78,6 +79,8 @@ flowchart LR
 3. It submits the best candidate as a job and polls it.
 4. It checks the signed receipt (status, signature, model, quality loss, size, artifact hash) before deciding.
 5. It confirms that an edited receipt fails verification.
+6. It downloads the artifact (`GET /artifacts/{id}`) and checks the weights against the signed SHA-256.
+7. It changes one byte of the downloaded weights to show the check catches it, then restores it.
 
 With the measurements in this repository, at an 8% budget and a 1 GB limit, three models fit (Qwen2.5-0.5B as int8, TinyLlama-1.1B and OLMo-1B as 4-bit), Phi-2 and SmolLM2-1.7B are rejected as too big, and Qwen2.5-1.5B is rejected as over budget. The agent picks Qwen2.5-0.5B int8 (+0.89%, 0.63 GB), because it has the lowest quality loss.
 
@@ -138,7 +141,9 @@ curl -X POST "$URL/quantize" \
     { "config": "nf4+double_quant", "ppl_increase_pct": 5.42, "size_gb": 0.747,
       "source": "memory", "verdict": "PASS" }
   ],
-  "artifact_sha256": "…"
+  "artifact_id": "TinyLlama_TinyLlama-1.1B-Chat-v1.0_10.0",
+  "artifact_sha256": "…",
+  "signed_at": "…", "signature": { "…": "…" }
 }
 ```
 
@@ -171,6 +176,21 @@ Header: `X-API-Key: <key>`. Reads only the measurement cache, so it returns inst
 ```
 
 Returns `status: "PLAN"` (signed like other reports) with `recommended`, `fits` (best quality first) and `rejected`, each rejection having a `reason` of `too_big`, `over_budget` or `not_measured`. For each model it names the config a job with the same budget would deliver. Sizes are weight memory footprints and exclude activations and the KV cache, so leave headroom on a real device. A plan covers only models that have been measured, so an `over_budget` result with unmeasured formats listed may still be satisfiable by a job.
+
+### `GET /artifacts/{artifact_id}`
+
+Header: `X-API-Key: <key>`. Downloads a finished artifact as an uncompressed zip containing the folder's files (weights, `config.json`, tokenizer files). Use the `artifact_id` from a signed `SUCCESS` result. IDs are limited to letters, digits, `.`, `_` and `-`, and only folders directly inside the artifact root are served; anything else returns `404`.
+
+[`agent_client.py`](agent_client.py) does the safe version for a client: it checks the receipt's signature **before** downloading, refuses archives with nested or unsafe paths, caps the size, and compares the extracted weights with the receipt's `artifact_sha256`. On any mismatch it deletes what it extracted.
+
+```python
+from agent_client import download_artifact
+
+out = download_artifact(URL, KEY, receipt, trusted_public_key, "downloads")
+# {"status": "OK", "path": "downloads/<artifact_id>", ...}  or  {"status": "FAILED", "reason": "..."}
+```
+
+`verify_report.verify_artifact_folder(folder, receipt, trusted_key)` is the underlying check. **The hash covers the weight files only** (`*.safetensors`). It does not cover `config.json` or the tokenizer files, so those are not integrity-protected by the receipt.
 
 ### `GET /public-key`
 
@@ -224,14 +244,25 @@ ok = verify_report(report, pub)   # True only if unmodified and signed by this k
 
 ## Use it as an MCP tool
 
-[`mcp_server.py`](mcp_server.py) is a small MCP server that forwards tool calls to the running service. It exposes four tools: `submit_quantize_job`, `get_quantize_job`, `quantize_model` (synchronous, for models already measured) and `service_health`. For new models an agent should submit a job and poll it.
+[`mcp_server.py`](mcp_server.py) is a small MCP server that forwards tool calls to the running service. It exposes six tools:
+
+| Tool | Use |
+|---|---|
+| `plan_models` | Which measured models fit a size and quality limit. Instant, no GPU. Reports whether the plan's signature verified. |
+| `submit_quantize_job` / `get_quantize_job` | Start a job and poll it. A finished result includes `signature_verified`. |
+| `quantize_model` | Synchronous, for models already measured |
+| `download_artifact` | Download a finished artifact into the local download folder and verify it. Only works for an `artifact_id` from a result fetched in this session. |
+| `service_health` | Reachability check |
+
+The agent cannot choose where files go: downloads land in `QUANTIZE_DOWNLOAD_DIR` under the receipt's own `artifact_id`. For independent trust, pin the service's key with `QUANTIZE_PUBLIC_KEY`. Without it the server asks the service for its key, which detects tampering in transit but not a dishonest service, and every result says which it used (`key_source`).
 
 Run it on your own machine, since MCP clients such as Claude Desktop launch local processes:
 
 ```bash
-pip install "mcp[cli]<2" requests
+pip install "mcp[cli]<2" requests cryptography
 export QUANTIZE_URL=https://YOUR-TUNNEL.trycloudflare.com
 export QUANTIZE_API_KEY=YOUR_KEY
+export QUANTIZE_PUBLIC_KEY=THE_BASE64_KEY_FROM_GET_/public-key   # recommended
 python mcp_server.py
 ```
 
@@ -245,7 +276,8 @@ Claude Desktop configuration:
       "args": ["/full/path/to/mcp_server.py"],
       "env": {
         "QUANTIZE_URL": "https://YOUR-TUNNEL.trycloudflare.com",
-        "QUANTIZE_API_KEY": "YOUR_KEY"
+        "QUANTIZE_API_KEY": "YOUR_KEY",
+        "QUANTIZE_PUBLIC_KEY": "THE_BASE64_KEY"
       }
     }
   }
@@ -282,6 +314,9 @@ What is covered:
 - **API-key gate:** every protected route needs the key and every public route stays open.
 - **Fetcher:** remote code, pickle-only, already-quantized, gated and oversized models are refused, and fetch errors become clean refusals.
 - **Endpoints and jobs:** refusals, signed results, per-request folders, job success and failure, unknown job IDs.
+- **Artifact download** (`tests/test_artifacts.py`, `tests/test_agent_tools.py`): the signed `artifact_id`, the zip contents, rejection of traversal, odd ids and symlinks, safe extraction, and a client that checks the signature before downloading and rejects corrupted weights, evil archives, wrong keys, missing artifacts and oversize downloads. Runs against a small fake service with a real signing key.
+- **MCP tools** (against the same fake service, with a stand-in for the `mcp` package): `plan_models`, receipt verification, download end to end, and that the agent cannot pick the destination.
+- **The demo agent** (`demo_agent.py`) end to end, including stopping on a tampered receipt or a corrupted download.
 - **Repository checks** (`tests/test_repo.py`): the README's results table and the demo claim match `memory.json`, README links and Dockerfile `COPY` targets exist, `.dockerignore` and `*.pem` in `.gitignore` are present, no secrets or private keys are committed, notebooks carry no widget state, `serve.py` refuses a missing or short API key, and the signature verifier returns `False` (never raises) on malformed input.
 - **HTTP wiring** (`tests/test_http.py`): the same routes through FastAPI. These tests skip themselves when `fastapi` and `httpx` are not installed.
 
@@ -291,7 +326,8 @@ These tests check the decision logic, not real quantization quality. Running act
 
 ```
 quantize_service.py        Fetcher, quantizer, validator, memory, signing and API server
-verify_report.py           Standalone verifier for signed reports
+verify_report.py           Standalone verifier for signed reports and downloaded artifacts
+agent_client.py            Safe, verified artifact download and plan helpers for agents
 tests/, requirements-dev.txt   Automated tests (no GPU needed), see Tests above
 budget_planner.py          Cache-based planner behind POST /plan (pure Python)
 tests/                     Test suite (no GPU or network needed)
@@ -319,7 +355,7 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 - **Tunnel timeout (mitigated).** Cloudflare quick tunnels drop requests running longer than about 100 seconds. Use `POST /jobs` and poll for any model that is not yet in `memory.json`. The synchronous `/quantize` endpoint is only safe for models already measured. Jobs are held in memory, so a service restart forgets job IDs, although measured results persist in `memory.json`.
 - **Perplexity is a proxy.** A small ARC-Easy check (see above) agrees with it in direction, but covers two models only. It is reliable for comparing formats of the same model, but the absolute values are not comparable with published WikiText-2 numbers because of the shortened evaluation. Task-level benchmarks are the next step.
 - **Gated models untested.** The fetcher refuses gated repos by default. Running Gemma or Llama requires accepting the license (and sometimes waiting for manual approval) on the Hugging Face account, plus a read token stored as a secret, never in code or in the repository.
-- **No artifact download yet.** A job leaves the compressed model on the server (`artifact_dir`), and the signed receipt carries its SHA-256, but the service has no endpoint to fetch it. The demo ends at a verified decision, not a deployment.
+- **Artifact downloads are basic.** The hash covers the weights only, not `config.json` or the tokenizer files. Artifacts stay on the service's disk until you delete them (there is no cleanup), and a download builds a temporary zip of the same size, so leave free disk. Re-running the same model and budget replaces its folder, so a download at that moment can fail the hash check. Through a free Cloudflare quick tunnel a multi-gigabyte download can be slow. Gemma and Llama licenses apply to compressed copies too.
 - **Small sample.** Six models, all at or below 3B parameters, on one T4.
 - **bitsandbytes formats only.** NF4 and int8 reduce memory but do not speed up generation. Faster formats (GPTQ, AWQ, GGUF) are not included yet.
 - **Size accounting.** The Qwen 4-bit figure (about 0.47 GB) was measured with a different method from the other rows. The like-for-like figure from the same method as the rest is 0.45 GB for plain NF4.
@@ -335,7 +371,7 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 - [x] Planning endpoint and demo agent
 - [x] Automated tests for the decision logic (the real-model path is covered by the measured results, not the suite)
 - [x] Automated test suite (no GPU needed)
-- [ ] Artifact download endpoint, and a `plan_models` MCP tool
+- [x] Artifact download endpoint, and `plan_models` / `download_artifact` MCP tools
 - [x] Asynchronous jobs (submit, then poll)
 - [x] Six models across five families tested (Qwen, Llama-style TinyLlama, Phi, SmolLM2, OLMo)
 - [ ] Gated models (Gemma, Llama). The pipeline supports them when the Hugging Face account has been granted access and a token is provided, but access to Gemma was not granted during testing, so no results are claimed
