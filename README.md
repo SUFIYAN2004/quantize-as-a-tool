@@ -8,6 +8,10 @@ An agent sends a Hugging Face model ID and an accuracy budget. It gets back the 
 
 ---
 
+## Project status
+
+A working prototype, tested end to end on a Colab T4 and by 120 automated tests. It has been tried on six small models (up to 3B parameters) and supports only bitsandbytes NF4 and int8. The container setup and the MCP server in a desktop client are untested. See [Known limitations](#known-limitations) and the roadmap below for what is not done.
+
 ## Why this exists
 
 An agent that needs a smaller model (for an edge device, lower cost or faster inference) has no safe way to get one today. Calling a quantizer blindly can ship a degraded model without anyone noticing, and the right format differs from model to model.
@@ -93,12 +97,12 @@ The same pattern, an explicit limit, a measured result and a signed receipt the 
 
 ## Quick start (Google Colab, T4 GPU)
 
-Set the runtime to **T4 GPU**, then:
+Set the runtime to **T4 GPU** and run this in a **fresh** runtime, before importing anything else. Installing packages after `transformers` is already loaded can break the session.
 
 ```python
 !git clone https://github.com/SUFIYAN2004/quantize-as-a-tool
 %cd quantize-as-a-tool
-!pip install -q -U -r requirements.txt
+!pip install -q -r requirements.txt
 %run quantize_service.py
 server, key, url = start_service()
 print(url)  # the API key is saved to /content/api_key.txt
@@ -376,8 +380,8 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 - [x] Six models across five families tested (Qwen, Llama-style TinyLlama, Phi, SmolLM2, OLMo)
 - [ ] Gated models (Gemma, Llama). The pipeline supports them when the Hugging Face account has been granted access and a token is provided, but access to Gemma was not granted during testing, so no results are claimed
 - [x] Task benchmark spot-check (ARC-Easy, 2 models)
-- [ ] Task benchmarks built into the service and run on larger samples
-- [ ] GPTQ / AWQ / GGUF formats
+- [ ] *Future work:* task benchmarks built into the service and run on larger samples (today the ARC-Easy check is a separate, small, manual run)
+- [ ] *Future work:* GPTQ / AWQ / GGUF formats. This is the largest remaining job and the one that would add real inference speedups
 - [x] Signed validation reports (Ed25519)
 - [x] Dockerfile and deploy notes (written, not yet tested on a GPU host)
 - [ ] A running, stable deployment with a fixed URL and a published signing key
