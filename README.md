@@ -368,23 +368,25 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 
 ## Roadmap
 
-- [x] Fetcher, quantizer and validator with fallback ladder
-- [x] Per-model memory
-- [x] HTTP API with key auth, GPU lock and size cap
-- [x] MCP server
-- [x] Planning endpoint and demo agent
-- [x] Automated tests for the decision logic (the real-model path is covered by the measured results, not the suite)
-- [x] Automated test suite (no GPU needed)
-- [x] Artifact download endpoint, and `plan_models` / `download_artifact` MCP tools
-- [x] Asynchronous jobs (submit, then poll)
-- [x] Six models across five families tested (Qwen, Llama-style TinyLlama, Phi, SmolLM2, OLMo)
-- [ ] Gated models (Gemma, Llama). The pipeline supports them when the Hugging Face account has been granted access and a token is provided, but access to Gemma was not granted during testing, so no results are claimed
-- [x] Task benchmark spot-check (ARC-Easy, 2 models)
-- [ ] *Future work:* task benchmarks built into the service and run on larger samples (today the ARC-Easy check is a separate, small, manual run)
-- [ ] *Future work:* GPTQ / AWQ / GGUF formats. This is the largest remaining job and the one that would add real inference speedups
-- [x] Signed validation reports (Ed25519)
-- [x] Dockerfile and deploy notes (written, not yet tested on a GPU host)
-- [ ] A running, stable deployment with a fixed URL and a published signing key
+**Done**
+
+- Fetcher, quantizer and validator with a fallback ladder (NF4 + double quant, NF4, int8)
+- Per-model measurement memory, so repeat requests return in seconds
+- HTTP API with key auth, GPU lock, size cap and async jobs
+- Planning endpoint (`/plan`) and a demo agent
+- Signed reports (Ed25519) and artifact download with hash verification
+- MCP server with plan, job and download tools
+- 120 automated tests that need no GPU
+- Six models across five families measured, plus an ARC-Easy spot-check on two
+
+**Not done (future work)**
+
+- GPTQ / AWQ / GGUF formats. The largest remaining job, and the one that would add real inference speedups.
+- Task benchmarks built into the service and run on larger samples. Today the ARC-Easy check is a small manual run.
+- Gemma and Llama. Access was not granted during testing, so no results are claimed.
+- The Docker image built and run on a GPU host. The files exist but have never been built.
+- A stable deployment with a fixed URL and a published signing key.
+- The MCP server tested inside a desktop client. It was tested only with a Python client.
 
 ## Tech stack
 
