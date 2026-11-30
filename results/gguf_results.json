@@ -1,0 +1,43 @@
+{
+  "model": "Qwen/Qwen2.5-0.5B",
+  "chunks": 24,
+  "ctx": 512,
+  "rows": [
+    {
+      "type": "f16",
+      "size_mb": 994,
+      "ppl": 13.2557,
+      "increase_pct": 0.0
+    },
+    {
+      "type": "Q8_0",
+      "size_mb": 531,
+      "ppl": 13.2875,
+      "increase_pct": 0.24
+    },
+    {
+      "type": "Q5_K_M",
+      "size_mb": 420,
+      "ppl": 13.4888,
+      "increase_pct": 1.76
+    },
+    {
+      "type": "Q4_K_M",
+      "size_mb": 398,
+      "ppl": 13.651,
+      "increase_pct": 2.98
+    },
+    {
+      "type": "Q4_0",
+      "size_mb": 352,
+      "ppl": 14.7683,
+      "increase_pct": 11.41
+    },
+    {
+      "type": "Q3_K_M",
+      "size_mb": 355,
+      "ppl": 14.3301,
+      "increase_pct": 8.11
+    }
+  ]
+}
