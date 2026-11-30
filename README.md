@@ -218,6 +218,31 @@ Perplexity is a proxy, so we spot-checked whether the budget tracks real task ac
 
 The formats that passed the perplexity budget showed no measurable accuracy change, and the one that failed showed the only visible drop. This is consistent with the budget doing its job, but it is not conclusive: with 400 questions each figure carries roughly +/-2.5 points of noise, only two models were checked, and the scorer is not comparable with published leaderboard numbers. A looser budget is a real trade: accepting Qwen2.5-0.5B 4-bit at 15% costs about 3 points of accuracy here.
 
+## GGUF experiment (Qwen2.5-0.5B)
+
+To see whether another quantization method beats our bitsandbytes formats, we built `llama.cpp` on CPU, converted Qwen2.5-0.5B to an fp16 GGUF, quantized it to several GGUF types and measured WikiText-2 perplexity with `llama-perplexity` (512-token context, 24 chunks, about 12,000 tokens). Every type is compared with the fp16 GGUF from the same tool. Script: [`experiments/gguf_benchmark.py`](experiments/gguf_benchmark.py). Raw numbers: [`results/gguf_qwen2.5-0.5b.json`](results/gguf_qwen2.5-0.5b.json).
+
+| GGUF type | File size | Perplexity | Change vs fp16 GGUF |
+|---|---|---|---|
+| f16 | 994 MB | 13.2557 | baseline |
+| Q8_0 | 531 MB | 13.2875 | +0.24% |
+| Q5_K_M | 420 MB | 13.4888 | +1.76% |
+| Q4_K_M | 398 MB | 13.651 | +2.98% |
+| Q4_0 | 352 MB | 14.7683 | +11.41% |
+| Q3_K_M | 355 MB | 14.3301 | +8.11% |
+
+For comparison, the same model with bitsandbytes in this project (a different evaluation setup): NF4 at 0.45 GB with +12.9%, and int8 at 0.63 GB with +0.9%.
+
+**What it shows.** Q4_K_M is smaller than our NF4 and costs about a quarter of its quality loss. Q8_0 is smaller than our int8 and loses less. The plain 4-bit type (Q4_0, +11.4%) lands close to NF4 (+12.9%), which suggests the two setups are comparable in spirit and that the difference comes from the K-quant method. Q3_K_M beats Q4_0 at the same size. This would fill the gap where our ladder jumps from a failing 4-bit to int8.
+
+**What it does not show.**
+
+- One model, and about 12,000 tokens, so differences under roughly 1% are noise.
+- The percentages are against each tool's own fp16 baseline and the setups differ, so only the direction is comparable with our other results.
+- GGUF also quantizes the embedding table, which bitsandbytes leaves in fp16, so part of the size gap is not better rounding.
+- The build was CPU-only, so no speed was measured. GGUF's speed advantage is untested here.
+- GGUF is **not part of the service**. Adding it needs the `llama.cpp` tools, a second artifact format (`.gguf`) and a hash that covers it.
+
 ## Signed validation reports
 
 Each `SUCCESS` and `NO_CONFIG_MET_BUDGET` result carries a `signed_at` timestamp and a `signature` block:
@@ -381,7 +406,7 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 
 **Not done (future work)**
 
-- GPTQ / AWQ / GGUF formats. The largest remaining job, and the one that would add real inference speedups.
+- GGUF in the service. It looks promising on one model (see the GGUF experiment) but is not integrated, and its speed is unmeasured. GPTQ and AWQ were not tried.
 - Task benchmarks built into the service and run on larger samples. Today the ARC-Easy check is a small manual run.
 - Gemma and Llama. Access was not granted during testing, so no results are claimed.
 - The Docker image built and run on a GPU host. The files exist but have never been built.
