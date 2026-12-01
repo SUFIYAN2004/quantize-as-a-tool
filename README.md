@@ -284,6 +284,17 @@ ls build/bin | grep -E "llama-(quantize|perplexity)"
 | `GGUF_THREADS` | CPU count | threads for `llama-perplexity` |
 | `GGUF_CHUNKS` | `24` | perplexity sample size (about 12,000 tokens at context 512) |
 | `GGUF_MAX_PARAMS_M` | `2000` | size cap for this engine, in millions of parameters |
+| `LLAMA_CPP_BIN` | `<LLAMA_CPP_DIR>/build/bin` | folder with the tools. A Windows release zip is one flat folder of `.exe` files |
+| `LLAMA_CPP_CONVERT` | `<LLAMA_CPP_DIR>/convert_hf_to_gguf.py` | path to the converter script |
+
+**Measuring more models on your own machine.** [`experiments/gguf_benchmark.py`](experiments/gguf_benchmark.py) measures several models in one go and saves after every step, so an interrupted run resumes. It also measures speed with `llama-bench` on the CPU and, with a GPU build, on the GPU. A Windows release zip of llama.cpp works (for example the Vulkan build), and you also need `convert_hf_to_gguf.py` from the llama.cpp source and Python with torch, transformers, datasets and huggingface_hub. Perplexity always runs with `-ngl 0` so numbers stay comparable between machines. Speed numbers belong to that machine only, and a GPU-backend build may still use the GPU for prompt processing even at `-ngl 0`.
+
+```
+python experiments\gguf_benchmark.py --bin-dir "C:\llama" --convert-script "C:\llama.cpp\convert_hf_to_gguf.py" --work "D:\gguf_work" --hardware "describe your laptop"
+python experiments\merge_gguf_results.py --results-dir results --memory memory.json
+```
+
+The second command folds the results into `memory.json` under each model's `gguf` key, and leaves a model alone if it already has GGUF data (add `--force` to replace it).
 
 **Cautions**
 
@@ -411,6 +422,7 @@ agent_client.py            Safe, verified artifact download and plan helpers for
 tests/, requirements-dev.txt   Automated tests (no GPU needed), see Tests above
 budget_planner.py          Cache-based planner behind POST /plan, covers both engines (pure Python)
 gguf_engine.py             GGUF engine: llama.cpp convert, quantize and measure (second mode)
+experiments/               GGUF benchmark (multi-model, speed, resumable) and the merge into memory.json
 SKILL.md                   Instructions for an agent that uses the service (when, how, and what not to claim)
 tests/                     Test suite (no GPU or network needed)
 requirements-dev.txt       Dependencies for running the tests
