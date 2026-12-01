@@ -411,6 +411,7 @@ agent_client.py            Safe, verified artifact download and plan helpers for
 tests/, requirements-dev.txt   Automated tests (no GPU needed), see Tests above
 budget_planner.py          Cache-based planner behind POST /plan, covers both engines (pure Python)
 gguf_engine.py             GGUF engine: llama.cpp convert, quantize and measure (second mode)
+SKILL.md                   Instructions for an agent that uses the service (when, how, and what not to claim)
 tests/                     Test suite (no GPU or network needed)
 requirements-dev.txt       Dependencies for running the tests
 demo_agent.py              Example agent: plan, request, verify receipt, decide
