@@ -10,7 +10,7 @@ An agent sends a Hugging Face model ID and an accuracy budget. It gets back the 
 
 ## Project status
 
-A working prototype, tested end to end on a Colab T4 and by 120 automated tests. It has been tried on six small models (up to 3B parameters) and supports only bitsandbytes NF4 and int8. The container setup and the MCP server in a desktop client are untested. See [Known limitations](#known-limitations) and the roadmap below for what is not done.
+A working prototype, tested end to end on a Colab T4 and by over 180 automated tests. It has been tried on six small models (up to 3B parameters) with bitsandbytes (NF4, int8), and has an optional GGUF engine (llama.cpp, CPU) that has measurements for one model. The GGUF engine's logic is tested with fake `llama.cpp` tools, and its first real run through the service is not yet recorded here. The container setup and the MCP server in a desktop client are untested. See [Known limitations](#known-limitations) and the roadmap below for what is not done.
 
 ## Why this exists
 
@@ -68,6 +68,7 @@ flowchart LR
 | GPU lock | Concurrent requests queue instead of fighting over VRAM |
 | Size cap | Models above 3B parameters are refused before any download |
 | Plan before you spend | `POST /plan` answers "which known models fit my size and quality limits?" from the cache, with no GPU, so an agent can decide before it asks for a job |
+| Two engines | `bitsandbytes` (GPU) is the default. `"engine": "gguf"` uses llama.cpp (CPU) and returns a single `.gguf` file. On the one model measured so far it gives smaller files at the same quality loss |
 | Async jobs | `POST /jobs` returns a job ID instantly and `GET /jobs/{id}` reports progress, so long runs never hit a tunnel timeout |
 | Per-request output | Each request writes to its own artifact folder |
 | Artifact download | `GET /artifacts/{artifact_id}` returns the finished model as a zip. The `artifact_id` is inside the signed receipt, and a client can check the downloaded weights against the receipt's SHA-256 |
@@ -120,9 +121,12 @@ Header: `X-API-Key: <key>`
 {
   "model_id": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
   "accuracy_budget_pct": 10.0,
-  "bits": "auto"
+  "bits": "auto",
+  "engine": "bitsandbytes"
 }
 ```
+
+`bits` applies to the bitsandbytes engine only. `engine` is `"bitsandbytes"` (default) or `"gguf"`; see [GGUF engine](#gguf-engine-second-mode).
 
 `bits` is `"auto"`, `"4"` or `"8"`.
 
@@ -157,9 +161,9 @@ curl -X POST "$URL/quantize" \
 { "status": "REFUSED", "flags": ["TOO_LARGE: 7615.6M params > 3000M limit"] }
 ```
 
-Possible flags: `GATED`, `NOT_FOUND`, `TOO_LARGE`, `REMOTE_CODE`, `PICKLE_ONLY`, `ALREADY_QUANTIZED`, `FETCH_ERROR`.
+Possible flags: `GATED`, `NOT_FOUND`, `TOO_LARGE`, `TOO_LARGE_FOR_GGUF`, `REMOTE_CODE`, `PICKLE_ONLY`, `ALREADY_QUANTIZED`, `UNKNOWN_ENGINE`, `FETCH_ERROR`.
 
-Other statuses: `NO_CONFIG_MET_BUDGET` (no format stayed within the budget) and `UNAUTHORIZED` (HTTP 401, missing or wrong key).
+Other statuses: `NO_CONFIG_MET_BUDGET` (no format stayed within the budget), `UNAUTHORIZED` (HTTP 401, missing or wrong key), and for the GGUF engine `ENGINE_UNAVAILABLE` (llama.cpp is not built here) and `ENGINE_FAILED` (conversion, quantization or measurement failed). Those two are not signed.
 
 ### `POST /jobs` and `GET /jobs/{job_id}` (recommended for new models)
 
@@ -241,7 +245,53 @@ For comparison, the same model with bitsandbytes in this project (a different ev
 - The percentages are against each tool's own fp16 baseline and the setups differ, so only the direction is comparable with our other results.
 - GGUF also quantizes the embedding table, which bitsandbytes leaves in fp16, so part of the size gap is not better rounding.
 - The build was CPU-only, so no speed was measured. GGUF's speed advantage is untested here.
-- GGUF is **not part of the service**. Adding it needs the `llama.cpp` tools, a second artifact format (`.gguf`) and a hash that covers it.
+- GGUF is available in the service as an optional second engine, described in the next section.
+
+## GGUF engine (second mode)
+
+Besides bitsandbytes, the service can quantize with `llama.cpp` and return a GGUF file. Ask for it with `"engine": "gguf"` on `POST /quantize` or `POST /jobs`. The rule is the same: the caller gives an accuracy budget, the engine walks a ladder from the smallest type up (`Q3_K_M`, `Q4_K_M`, `Q5_K_M`, `Q8_0`), measures each against the fp16 GGUF produced by the same tool, and returns the first one within budget, or `NO_CONFIG_MET_BUDGET`.
+
+| | bitsandbytes (default) | GGUF |
+|---|---|---|
+| Runs on | GPU | CPU (llama.cpp) |
+| Ladder | NF4 + double quant, NF4, int8 | Q3_K_M, Q4_K_M, Q5_K_M, Q8_0 |
+| Size cap | 3B parameters | 2B parameters (`GGUF_MAX_PARAMS_M`) |
+| Artifact | folder: safetensors, config, tokenizer | one `.gguf` file (tokenizer inside) |
+| Size reported | weights memory footprint | file size |
+| Cached in `memory.json` | top level (`configs`) | under its own `gguf` key |
+| Receipt field `engine` | `bitsandbytes` | `gguf` |
+
+The receipt's `artifact_sha256` covers `*.safetensors` and `*.gguf` files, and `hash_scope` says so. Older receipts verify as before.
+
+**Measured so far:** only Qwen2.5-0.5B, seeded into `memory.json` from the experiment above. At a 10% budget the GGUF engine delivers `Q3_K_M` at 0.355 GB (+8.11%), where bitsandbytes needs int8 at 0.63 GB. At 8% it delivers `Q4_K_M` at 0.398 GB. `POST /plan` with `"engines": ["bitsandbytes", "gguf"]` shows both side by side. `recommended` is the lowest quality loss and `smallest` is the smallest file, and they can come from different engines.
+
+**Setup (Colab, CPU build, roughly 5 to 10 minutes).** Use absolute paths, and do not run `llama.cpp`'s own `pip install -r`, which can replace your PyTorch.
+
+```bash
+%%bash
+cd /content
+git clone -q --depth 1 https://github.com/ggml-org/llama.cpp
+cd llama.cpp
+cmake -B build -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release > /tmp/cmake.log 2>&1
+cmake --build build -j 2 --target llama-quantize llama-perplexity > /tmp/build.log 2>&1
+ls build/bin | grep -E "llama-(quantize|perplexity)"
+```
+
+| Environment variable | Default | Meaning |
+|---|---|---|
+| `LLAMA_CPP_DIR` | `/content/llama.cpp` | where llama.cpp is built |
+| `GGUF_WORK_DIR` | `/content/gguf_work` | keeps one fp16 GGUF per model, which can be large |
+| `GGUF_THREADS` | CPU count | threads for `llama-perplexity` |
+| `GGUF_CHUNKS` | `24` | perplexity sample size (about 12,000 tokens at context 512) |
+| `GGUF_MAX_PARAMS_M` | `2000` | size cap for this engine, in millions of parameters |
+
+**Cautions**
+
+- The first request for a new model downloads it, converts it to fp16 GGUF and measures each type on the CPU. That takes minutes at least and was not timed on large models, so use `POST /jobs`.
+- It shares the service's single lock with the GPU engine, so only one heavy job runs at a time.
+- `llama.cpp` is not in the Docker image. Build or mount it and set `LLAMA_CPP_DIR`.
+- Speed was not measured. The experiment build was CPU-only.
+- Part of GGUF's size advantage comes from quantizing the embedding table, which bitsandbytes leaves in fp16, so the sizes are not a pure comparison of rounding methods.
 
 ## Signed validation reports
 
@@ -277,8 +327,8 @@ ok = verify_report(report, pub)   # True only if unmodified and signed by this k
 
 | Tool | Use |
 |---|---|
-| `plan_models` | Which measured models fit a size and quality limit. Instant, no GPU. Reports whether the plan's signature verified. |
-| `submit_quantize_job` / `get_quantize_job` | Start a job and poll it. A finished result includes `signature_verified`. |
+| `plan_models` | Which measured models fit a size and quality limit. Instant, no GPU. Reports whether the plan's signature verified. Pass `engines` to compare bitsandbytes and GGUF. |
+| `submit_quantize_job` / `get_quantize_job` | Start a job (optionally `engine="gguf"`) and poll it. A finished result includes `signature_verified`. |
 | `quantize_model` | Synchronous, for models already measured |
 | `download_artifact` | Download a finished artifact into the local download folder and verify it. Only works for an `artifact_id` from a result fetched in this session. |
 | `service_health` | Reachability check |
@@ -346,6 +396,7 @@ What is covered:
 - **Artifact download** (`tests/test_artifacts.py`, `tests/test_agent_tools.py`): the signed `artifact_id`, the zip contents, rejection of traversal, odd ids and symlinks, safe extraction, and a client that checks the signature before downloading and rejects corrupted weights, evil archives, wrong keys, missing artifacts and oversize downloads. Runs against a small fake service with a real signing key.
 - **MCP tools** (against the same fake service, with a stand-in for the `mcp` package): `plan_models`, receipt verification, download end to end, and that the agent cannot pick the destination.
 - **The demo agent** (`demo_agent.py`) end to end, including stopping on a tampered receipt or a corrupted download.
+- **GGUF engine** (`tests/test_gguf_engine.py`, `tests/test_gguf_service.py`): the ladder logic and caching with fake tools, the `llama.cpp` wrapper with a fake runner (commands, working folders, failed or empty outputs, cached conversion), routing and the size cap in the service, unsigned engine errors, the plan across both engines, and that the hash and the Dockerfile cover the new files. These use fakes. They do not run `llama.cpp`.
 - **Repository checks** (`tests/test_repo.py`): the README's results table and the demo claim match `memory.json`, README links and Dockerfile `COPY` targets exist, `.dockerignore` and `*.pem` in `.gitignore` are present, no secrets or private keys are committed, notebooks carry no widget state, `serve.py` refuses a missing or short API key, and the signature verifier returns `False` (never raises) on malformed input.
 - **HTTP wiring** (`tests/test_http.py`): the same routes through FastAPI. These tests skip themselves when `fastapi` and `httpx` are not installed.
 
@@ -358,7 +409,8 @@ quantize_service.py        Fetcher, quantizer, validator, memory, signing and AP
 verify_report.py           Standalone verifier for signed reports and downloaded artifacts
 agent_client.py            Safe, verified artifact download and plan helpers for agents
 tests/, requirements-dev.txt   Automated tests (no GPU needed), see Tests above
-budget_planner.py          Cache-based planner behind POST /plan (pure Python)
+budget_planner.py          Cache-based planner behind POST /plan, covers both engines (pure Python)
+gguf_engine.py             GGUF engine: llama.cpp convert, quantize and measure (second mode)
 tests/                     Test suite (no GPU or network needed)
 requirements-dev.txt       Dependencies for running the tests
 demo_agent.py              Example agent: plan, request, verify receipt, decide
@@ -386,7 +438,8 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 - **Gated models untested.** The fetcher refuses gated repos by default. Running Gemma or Llama requires accepting the license (and sometimes waiting for manual approval) on the Hugging Face account, plus a read token stored as a secret, never in code or in the repository.
 - **Artifact downloads are basic.** The hash covers the weights only, not `config.json` or the tokenizer files. Artifacts stay on the service's disk until you delete them (there is no cleanup), and a download builds a temporary zip of the same size, so leave free disk. Re-running the same model and budget replaces its folder, so a download at that moment can fail the hash check. Through a free Cloudflare quick tunnel a multi-gigabyte download can be slow. Gemma and Llama licenses apply to compressed copies too.
 - **Small sample.** Six models, all at or below 3B parameters, on one T4.
-- **bitsandbytes formats only.** NF4 and int8 reduce memory but do not speed up generation. Faster formats (GPTQ, AWQ, GGUF) are not included yet.
+- **Speed is unmeasured.** The bitsandbytes formats (NF4, int8) reduce memory but do not speed up generation. GGUF files are meant to run fast in llama.cpp, but no speed was measured here because the build was CPU-only. GPTQ and AWQ were not tried.
+- **The GGUF engine is new.** Only Qwen2.5-0.5B has GGUF measurements (CPU, 24 chunks, a small sample). The first request for a new model is slow, and its sizes are file sizes, not directly comparable with bitsandbytes' memory footprint.
 - **Size accounting.** The Qwen 4-bit figure (about 0.47 GB) was measured with a different method from the other rows. The like-for-like figure from the same method as the rest is 0.45 GB for plain NF4.
 - **Colab is temporary.** The URL, key, downloaded models and artifacts disappear when the runtime resets. `memory.json` in this repository is what carries the measurements over.
 - **Deterministic by design.** The three agents are plain Python classes, so the pipeline is predictable and testable. There is no LLM in the loop.
@@ -401,12 +454,14 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 - Planning endpoint (`/plan`) and a demo agent
 - Signed reports (Ed25519) and artifact download with hash verification
 - MCP server with plan, job and download tools
-- 120 automated tests that need no GPU
+- Over 180 automated tests that need no GPU
+- GGUF engine (llama.cpp, CPU) as a second mode, with its own cached measurements, signed receipts and a plan that compares both engines
 - Six models across five families measured, plus an ARC-Easy spot-check on two
 
 **Not done (future work)**
 
-- GGUF in the service. It looks promising on one model (see the GGUF experiment) but is not integrated, and its speed is unmeasured. GPTQ and AWQ were not tried.
+- A recorded real run of the GGUF engine through the service, GGUF on more models, and GGUF speed. GPTQ and AWQ were not tried.
+- `llama.cpp` inside the Docker image. The GGUF engine needs it built or mounted separately.
 - Task benchmarks built into the service and run on larger samples. Today the ARC-Easy check is a small manual run.
 - Gemma and Llama. Access was not granted during testing, so no results are claimed.
 - The Docker image built and run on a GPU host. The files exist but have never been built.

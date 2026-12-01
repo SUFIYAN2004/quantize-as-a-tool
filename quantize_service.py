@@ -6,6 +6,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
 MEM = os.environ.get("MEM_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory.json"))
 MAX_PARAMS_M = 3000
+WEIGHT_SUFFIXES = (".safetensors", ".gguf")
 api = HfApi()
 
 # ---------------- helpers ----------------
@@ -19,7 +20,7 @@ def dir_size_gb(path):
 def folder_sha256(path):
     h = hashlib.sha256()
     for f in sorted(os.listdir(path)):
-        if f.endswith(".safetensors"):
+        if f.endswith(WEIGHT_SUFFIXES):
             with open(os.path.join(path, f), "rb") as fh:
                 for block in iter(lambda: fh.read(1 << 20), b""):
                     h.update(block)
@@ -160,6 +161,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from starlette.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
+import gguf_engine
 from budget_planner import plan_from_memory
 
 app = FastAPI(title="Quantize-as-a-tool")
@@ -169,17 +171,59 @@ gpu_lock = threading.Lock()
 class Req(BaseModel):
     model_id: str
     accuracy_budget_pct: float = 10.0
-    bits: str = "auto"
+    bits: str = "auto"              # bitsandbytes engine only
+    engine: str = "bitsandbytes"    # "bitsandbytes" or "gguf"
+
+def _wiki_text_file(root):
+    """WikiText-2 test text on disk for llama-perplexity (the same text the other engine scores)."""
+    global _WIKI
+    path = os.path.join(root, "wiki.test.raw")
+    if not os.path.exists(path):
+        if _WIKI is None:
+            from datasets import load_dataset
+            d = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split="test")
+            _WIKI = "\n\n".join(d["text"])
+        os.makedirs(root, exist_ok=True)
+        with open(path, "w") as f:
+            f.write(_WIKI)
+    return path
+
+def _quantize_gguf(model_id, budget, out_dir):
+    tools = gguf_engine.LlamaCpp()
+    tools.check()
+    chunks = int(os.environ.get("GGUF_CHUNKS", gguf_engine.DEFAULT_CHUNKS))
+    return gguf_engine.quantize_gguf(model_id, budget, out_dir, tools, mem_load, mem_save,
+                                     _wiki_text_file(tools.work_root), folder_sha256, chunks=chunks)
 
 @app.post("/quantize")
 def quantize_endpoint(req: Req):
+    engine = (getattr(req, "engine", None) or "bitsandbytes").lower()
+    if engine not in gguf_engine.ENGINES:
+        return {"status": "REFUSED", "flags": [f"UNKNOWN_ENGINE: {req.engine}"]}
     insp = fetch_model_report(req.model_id)
     if not insp["safe_to_proceed"]:
         return {"status": "REFUSED", "flags": insp["flags"]}
+    if engine == "gguf":
+        limit = float(os.environ.get("GGUF_MAX_PARAMS_M", gguf_engine.DEFAULT_MAX_PARAMS_M))
+        params = insp.get("params_millions")
+        if params and params > limit:
+            return {"status": "REFUSED",
+                    "flags": [f"TOO_LARGE_FOR_GGUF: {params}M params > {limit:.0f}M limit"]}
     bits = int(req.bits) if req.bits in ("4", "8") else "auto"
-    out_dir = f"{ARTIFACT_ROOT}/{req.model_id.replace('/', '_')}_{req.accuracy_budget_pct}"
+    suffix = "_gguf" if engine == "gguf" else ""
+    out_dir = f"{ARTIFACT_ROOT}/{req.model_id.replace('/', '_')}_{req.accuracy_budget_pct}{suffix}"
     with gpu_lock:
-        result = quantize_smart(req.model_id, req.accuracy_budget_pct, bits, out_dir)
+        try:
+            if engine == "gguf":
+                result = _quantize_gguf(req.model_id, req.accuracy_budget_pct, out_dir)
+            else:
+                result = quantize_smart(req.model_id, req.accuracy_budget_pct, bits, out_dir)
+        except gguf_engine.EngineUnavailable as e:
+            return {"status": "ENGINE_UNAVAILABLE", "detail": str(e)}
+        except gguf_engine.EngineError as e:
+            return {"status": "ENGINE_FAILED", "detail": str(e)}
+        result.setdefault("engine", engine)
+        result.setdefault("hash_scope", gguf_engine.HASH_SCOPE)
         if result.get("artifact_dir"):
             # Inside the signed report, so a caller knows which folder the receipt covers.
             result["artifact_id"] = os.path.basename(result["artifact_dir"])
@@ -193,12 +237,18 @@ class PlanReq(BaseModel):
     accuracy_budget_pct: float = 10.0
     max_size_gb: float | None = None
     model_ids: list[str] | None = None
+    engines: list[str] | None = None     # default: bitsandbytes only; add "gguf" to compare
 
 @app.post("/plan")
 def plan_endpoint(req: PlanReq):
     """Cheap, GPU-free: which already-measured models fit these limits?"""
+    engines = [e.lower() for e in (req.engines or ["bitsandbytes"])]
+    unknown = [e for e in engines if e not in gguf_engine.ENGINES]
+    if unknown:
+        return JSONResponse({"status": "BAD_REQUEST", "detail": f"unknown engine(s): {unknown}"},
+                            status_code=400)
     return sign_report(plan_from_memory(mem_load(), req.accuracy_budget_pct,
-                                        req.max_size_gb, req.model_ids))
+                                        req.max_size_gb, req.model_ids, engines))
 
 import re
 import tempfile

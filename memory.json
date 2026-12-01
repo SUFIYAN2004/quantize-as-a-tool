@@ -15,7 +15,30 @@
       }
     },
     "fp16_ppl": 17.261,
-    "fp16_gb": 0.988
+    "fp16_gb": 0.988,
+    "gguf": {
+      "f16_ppl": 13.2557,
+      "f16_gb": 0.994,
+      "chunks": 24,
+      "configs": {
+        "Q3_K_M": {
+          "ppl_increase_pct": 8.11,
+          "size_gb": 0.355
+        },
+        "Q4_K_M": {
+          "ppl_increase_pct": 2.98,
+          "size_gb": 0.398
+        },
+        "Q5_K_M": {
+          "ppl_increase_pct": 1.76,
+          "size_gb": 0.42
+        },
+        "Q8_0": {
+          "ppl_increase_pct": 0.24,
+          "size_gb": 0.531
+        }
+      }
+    }
   },
   "TinyLlama/TinyLlama-1.1B-Chat-v1.0": {
     "configs": {

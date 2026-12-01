@@ -85,6 +85,10 @@ QUANTIZE_URL=https://quantize.example.com QUANTIZE_API_KEY=... python mcp_server
 - Each request writes its artifact to `/content/artifacts/`. Delete old ones when disk fills up. `GET /artifacts/{id}` builds a temporary zip the size of the artifact in the system temp folder, so keep that much free space.
 - `GET /docs`, `GET /health` and `GET /public-key` are open. `/quantize` and `/jobs` require the key.
 
+## GGUF engine
+
+The optional GGUF engine needs `llama.cpp`, which is **not** in the image. Build it (CPU is enough) or mount a build, and point `LLAMA_CPP_DIR` at it. The service starts without it, and a `"engine": "gguf"` request then returns `ENGINE_UNAVAILABLE` instead of failing. Related settings are `GGUF_WORK_DIR` (keep it on the volume; it holds one fp16 GGUF per model), `GGUF_THREADS`, `GGUF_CHUNKS` and `GGUF_MAX_PARAMS_M`. See the README for the table.
+
 ## If the build fails
 
 1. The base image pins PyTorch 2.5.1 with CUDA 12.4. If `pip install -r requirements.txt` tries to replace PyTorch, or the service fails to import, align the versions with the notebook environment. In Colab, run `!pip freeze | grep -iE "^(torch|transformers|bitsandbytes|accelerate|huggingface-hub|safetensors|datasets|fastapi|uvicorn|pydantic|starlette|cryptography)=="` and copy the output into a `requirements-lock.txt`, then use that file in the `Dockerfile` instead of `requirements.txt`.

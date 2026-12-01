@@ -52,7 +52,7 @@ def _trusted_key():
 
 def _slim_result(d: dict) -> dict:
     keep = ["status", "model_id", "winner", "winner_stats", "fp16_size_gb", "budget_pct",
-            "artifact_id", "artifact_sha256", "signed_at", "flags"]
+            "artifact_id", "artifact_sha256", "hash_scope", "engine", "signed_at", "flags", "detail"]
     out = {k: d[k] for k in keep if k in d}
     out["attempts"] = [{k: a[k] for k in ("config", "ppl_increase_pct", "size_gb", "verdict") if k in a}
                        for a in d.get("attempts", [])]
@@ -80,18 +80,19 @@ def service_health() -> dict:
 
 @mcp.tool()
 def plan_models(accuracy_budget_pct: float = 10.0, max_size_gb: Optional[float] = None,
-                model_ids: Optional[list[str]] = None) -> dict:
+                model_ids: Optional[list[str]] = None, engines: Optional[list[str]] = None) -> dict:
     """Ask which already-measured models fit your limits, without starting any job.
 
     accuracy_budget_pct is the largest perplexity increase you accept. max_size_gb is the
     memory available for weights (excludes activations and the KV cache). model_ids
-    optionally limits the question to some models. Returns `recommended` (best quality
+    optionally limits the question to some models. engines is ["bitsandbytes"] by default;
+    add "gguf" to compare both (each entry says which engine it is). Returns `recommended` (best quality
     that fits), `fits` (best first) and `rejected` with a reason for each (too_big,
     over_budget, not_measured), plus `signature_verified`. Instant and free: use it
     before submit_quantize_job.
     """
     body = {"accuracy_budget_pct": accuracy_budget_pct, "max_size_gb": max_size_gb,
-            "model_ids": model_ids}
+            "model_ids": model_ids, "engines": engines}
     data, err = _call("POST", "/plan", json=body)
     if err:
         return err
@@ -103,15 +104,18 @@ def plan_models(accuracy_budget_pct: float = 10.0, max_size_gb: Optional[float] 
 
 
 @mcp.tool()
-def submit_quantize_job(model_id: str, accuracy_budget_pct: float = 10.0, bits: str = "auto") -> dict:
+def submit_quantize_job(model_id: str, accuracy_budget_pct: float = 10.0, bits: str = "auto",
+                        engine: str = "bitsandbytes") -> dict:
     """Start compressing a Hugging Face model (up to 3B params) to 4-bit or 8-bit.
 
     Returns a job_id immediately. The work can take several minutes for a new
     model, so call get_quantize_job(job_id) every 10-30 seconds until the status
     is DONE or FAILED. accuracy_budget_pct is the largest perplexity increase
-    you accept. bits is "auto", "4" or "8".
+    you accept. bits is "auto", "4" or "8" (bitsandbytes only). engine is "bitsandbytes"
+    (GPU, up to 3B) or "gguf" (llama.cpp, CPU, up to 2B, usually smaller at the same
+    quality, slow for a new model).
     """
-    data, err = _call("POST", "/jobs", json={"model_id": model_id,
+    data, err = _call("POST", "/jobs", json={"model_id": model_id, "engine": engine,
                       "accuracy_budget_pct": accuracy_budget_pct, "bits": bits})
     return err or data
 
@@ -134,10 +138,11 @@ def get_quantize_job(job_id: str) -> dict:
 
 
 @mcp.tool()
-def quantize_model(model_id: str, accuracy_budget_pct: float = 10.0, bits: str = "auto") -> dict:
+def quantize_model(model_id: str, accuracy_budget_pct: float = 10.0, bits: str = "auto",
+                   engine: str = "bitsandbytes") -> dict:
     """Synchronous version. Only use for models already measured (fast). For new
     models use submit_quantize_job, because long requests can time out."""
-    data, err = _call("POST", "/quantize", json={"model_id": model_id,
+    data, err = _call("POST", "/quantize", json={"model_id": model_id, "engine": engine,
                       "accuracy_budget_pct": accuracy_budget_pct, "bits": bits})
     return err or _check_and_remember(data)
 

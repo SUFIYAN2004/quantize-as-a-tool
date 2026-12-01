@@ -19,7 +19,8 @@ DEFAULT_MAX_BYTES = 16 * 1024 ** 3
 
 def slim_plan(plan, verified=None):
     """Keep what an agent needs from a /plan response."""
-    keys = ("status", "budget_pct", "max_size_gb", "size_basis", "recommended", "fits", "rejected")
+    keys = ("status", "budget_pct", "max_size_gb", "engines", "size_basis", "recommended", "smallest",
+            "fits", "rejected")
     out = {k: plan[k] for k in keys if k in plan}
     out["signature_verified"] = verified      # True, False, or None when no key was available
     return out
