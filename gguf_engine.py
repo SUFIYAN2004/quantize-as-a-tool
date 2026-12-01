@@ -46,17 +46,29 @@ def _tail(result):
 class LlamaCpp:
     """Thin wrapper over the llama.cpp tools. Every command runs in a folder that exists."""
 
-    def __init__(self, llama_dir=None, work_root=None, threads=None, runner=None, downloader=None):
+    def __init__(self, llama_dir=None, work_root=None, threads=None, runner=None, downloader=None,
+                 bin_dir=None, convert_script=None):
         self.dir = llama_dir or os.environ.get("LLAMA_CPP_DIR", "/content/llama.cpp")
-        self.bin = os.path.join(self.dir, "build", "bin")
+        # A source build keeps its tools in build/bin. A Windows release zip is one flat folder:
+        # point LLAMA_CPP_BIN at it, and LLAMA_CPP_CONVERT at convert_hf_to_gguf.py.
+        self.bin = bin_dir or os.environ.get("LLAMA_CPP_BIN") or os.path.join(self.dir, "build", "bin")
+        self.convert_script = (convert_script or os.environ.get("LLAMA_CPP_CONVERT")
+                               or os.path.join(self.dir, "convert_hf_to_gguf.py"))
         self.work_root = work_root or os.environ.get("GGUF_WORK_DIR", "/content/gguf_work")
         self.threads = int(threads or os.environ.get("GGUF_THREADS") or os.cpu_count() or 2)
         self._run = runner or subprocess.run
         self._download = downloader or self._snapshot_download
 
+    def tool(self, name):
+        """Path to a llama.cpp tool, with or without the Windows .exe suffix."""
+        for candidate in (name, name + ".exe"):
+            path = os.path.join(self.bin, candidate)
+            if os.path.exists(path):
+                return path
+        return os.path.join(self.bin, name)       # not found: the caller reports this path
+
     def check(self):
-        needed = [os.path.join(self.bin, "llama-quantize"), os.path.join(self.bin, "llama-perplexity"),
-                  os.path.join(self.dir, "convert_hf_to_gguf.py")]
+        needed = [self.tool("llama-quantize"), self.tool("llama-perplexity"), self.convert_script]
         missing = [p for p in needed if not os.path.exists(p)]
         if missing:
             raise EngineUnavailable("llama.cpp is not built here. Missing: " + ", ".join(missing))
@@ -85,9 +97,9 @@ class LlamaCpp:
         os.makedirs(work, exist_ok=True)
         self._download(model_id, hf)
         partial = os.path.join(work, "model-f16.part.gguf")
-        r = self._run([sys.executable, os.path.join(self.dir, "convert_hf_to_gguf.py"), hf,
-                       "--outfile", partial, "--outtype", "f16"],
-                      capture_output=True, text=True, cwd=work, env=self._env())
+        r = self._run([sys.executable, self.convert_script, hf, "--outfile", partial, "--outtype", "f16"],
+                      capture_output=True, text=True, encoding="utf-8", errors="replace",
+                      cwd=work, env=self._env())
         if r.returncode != 0 or not os.path.exists(partial):
             raise EngineError("conversion to GGUF failed: " + _tail(r))
         os.replace(partial, out)               # a crashed run never leaves a file that looks finished
@@ -96,16 +108,18 @@ class LlamaCpp:
 
     def quantize(self, src, dst, qtype):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        r = self._run([os.path.join(self.bin, "llama-quantize"), src, dst, qtype],
-                      capture_output=True, text=True, cwd=os.path.dirname(dst), env=self._env())
+        r = self._run([self.tool("llama-quantize"), src, dst, qtype],
+                      capture_output=True, text=True, encoding="utf-8", errors="replace",
+                      cwd=os.path.dirname(dst), env=self._env())
         if r.returncode != 0 or not os.path.exists(dst):
             raise EngineError(f"quantizing to {qtype} failed: " + _tail(r))
         return dst
 
     def perplexity(self, gguf, text_file, chunks):
-        r = self._run([os.path.join(self.bin, "llama-perplexity"), "-m", gguf, "-f", text_file,
+        r = self._run([self.tool("llama-perplexity"), "-m", gguf, "-f", text_file,
                        "-c", str(CONTEXT), "--chunks", str(chunks), "-t", str(self.threads)],
-                      capture_output=True, text=True, cwd=os.path.dirname(gguf), env=self._env())
+                      capture_output=True, text=True, encoding="utf-8", errors="replace",
+                      cwd=os.path.dirname(gguf), env=self._env())
         return parse_ppl((r.stdout or "") + (r.stderr or ""))
 
 

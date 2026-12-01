@@ -184,7 +184,7 @@ def _wiki_text_file(root):
             d = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split="test")
             _WIKI = "\n\n".join(d["text"])
         os.makedirs(root, exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(_WIKI)
     return path
 
