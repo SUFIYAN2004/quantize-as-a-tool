@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import tests  # noqa: F401
 from budget_planner import plan_from_memory
@@ -189,14 +190,19 @@ class FakeRunner:
         assert os.path.isdir(kw["cwd"]), f"command started in a folder that does not exist: {kw['cwd']}"
         if "--outfile" in cmd and self.create and self.returncode == 0:
             sparse(cmd[cmd.index("--outfile") + 1], 1000)
-        if os.path.basename(cmd[0]) == "llama-quantize" and self.create and self.returncode == 0:
+        if os.path.basename(cmd[0]).startswith("llama-quantize") and self.create and self.returncode == 0:
             sparse(cmd[2], 500)
-        out = self.ppl_text if os.path.basename(cmd[0]) == "llama-perplexity" else ""
+        out = self.ppl_text if os.path.basename(cmd[0]).startswith("llama-perplexity") else ""
         return subprocess.CompletedProcess(cmd, self.returncode, stdout="", stderr=out or "boom: failed")
 
 
 class LlamaCppWrapper(unittest.TestCase):
     def setUp(self):
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for key in ("LLAMA_CPP_BIN", "LLAMA_CPP_CONVERT", "LLAMA_CPP_DIR", "GGUF_WORK_DIR", "GGUF_THREADS"):
+            os.environ.pop(key, None)
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root, True)
         self.llama = os.path.join(self.root, "llama.cpp")
@@ -237,6 +243,44 @@ class LlamaCppWrapper(unittest.TestCase):
         work = self.tools.work_dir("org/Model-1B")
         self.assertFalse(os.path.exists(os.path.join(work, "model-f16.part.gguf")))
         self.assertFalse(os.path.exists(os.path.join(work, "hf")), "the downloaded copy is deleted afterwards")
+
+    def test_windows_release_layout(self):
+        """A flat folder of .exe files and a converter script kept somewhere else."""
+        flat = os.path.join(self.root, "llama win x64")
+        converter = os.path.join(self.root, "src", "convert_hf_to_gguf.py")
+        for path in (os.path.join(flat, "llama-quantize.exe"), os.path.join(flat, "llama-perplexity.exe"), converter):
+            sparse(path, 1)
+        tools = LlamaCpp(llama_dir=os.path.join(self.root, "not-there"), work_root=os.path.join(self.root, "work"),
+                         runner=self.runner, downloader=self._download, bin_dir=flat, convert_script=converter)
+        tools.check()
+        self.assertTrue(tools.tool("llama-quantize").endswith("llama-quantize.exe"))
+        tools.convert("org/m")
+        self.assertEqual(self.runner.calls[0][0][1], converter)
+        src = os.path.join(self.root, "src.gguf")
+        sparse(src, 5)
+        tools.quantize(src, os.path.join(self.root, "q.gguf"), "Q4_K_M")
+        self.assertTrue(self.runner.calls[1][0][0].endswith("llama-quantize.exe"))
+
+    def test_locations_can_come_from_the_environment(self):
+        os.environ["LLAMA_CPP_BIN"] = os.path.join(self.root, "flat")
+        os.environ["LLAMA_CPP_CONVERT"] = os.path.join(self.root, "elsewhere", "convert_hf_to_gguf.py")
+        tools = LlamaCpp(llama_dir=self.llama)
+        self.assertEqual(tools.bin, os.path.join(self.root, "flat"))
+        self.assertEqual(tools.convert_script, os.path.join(self.root, "elsewhere", "convert_hf_to_gguf.py"))
+        with self.assertRaises(EngineUnavailable) as ctx:
+            tools.check()
+        self.assertIn("elsewhere", str(ctx.exception))
+
+    def test_tool_output_is_decoded_as_utf8(self):
+        self.install()
+        self.tools.convert("org/m")
+        src = os.path.join(self.root, "src.gguf")
+        sparse(src, 5)
+        self.tools.quantize(src, os.path.join(self.root, "q.gguf"), "Q4_K_M")
+        self.tools.perplexity(src, "/t", 2)
+        for _, kw in self.runner.calls:
+            self.assertEqual(kw["encoding"], "utf-8")
+            self.assertEqual(kw["errors"], "replace")
 
     def test_convert_result_is_cached(self):
         self.tools.convert("org/m")

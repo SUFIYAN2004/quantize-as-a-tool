@@ -17,6 +17,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from budget_planner import LADDER, plan_from_memory  # noqa: E402
+from gguf_engine import GGUF_LADDER  # noqa: E402
 from verify_report import verify_report  # noqa: E402
 
 
@@ -107,11 +108,19 @@ class MeasurementCache(unittest.TestCase):
         self.assertGreaterEqual(len(mem), 6)
         for model, entry in mem.items():
             self.assertIn("/", model)
-            self.assertTrue(entry["configs"], f"{model} has no configs")
+            gguf = entry.get("gguf") or {}
+            self.assertTrue(entry["configs"] or gguf.get("configs"), f"{model} has no measurements")
             for name, stats in entry["configs"].items():
                 self.assertIn(name, LADDER, f"{model}: unknown config {name}")
                 self.assertIsInstance(stats["ppl_increase_pct"], (int, float))
                 self.assertGreater(stats["size_gb"], 0)
+            for name, stats in (gguf.get("configs") or {}).items():
+                self.assertIn(name, GGUF_LADDER, f"{model}: unknown gguf config {name}")
+                self.assertIsInstance(stats["ppl_increase_pct"], (int, float))
+                self.assertGreater(stats["size_gb"], 0)
+            if gguf:
+                self.assertGreater(gguf["f16_ppl"], 0)
+                self.assertGreater(gguf["f16_gb"], 0)
             if "fp16_gb" in entry:
                 self.assertGreater(entry["fp16_gb"], 0)
 
