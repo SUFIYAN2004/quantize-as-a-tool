@@ -50,6 +50,7 @@ class FakeService:
         self.corrupt = self.evil_zip = self.missing = False
         self.tamper_plan = self.tamper_result = False
         self.requests = []
+        self.bodies = []
         self.server = None
 
     # ---- signing, as the real service does it ----
@@ -76,7 +77,8 @@ class FakeService:
 
     def plan(self, req):
         res = self.sign(plan_from_memory(SAMPLE_MEMORY, req.get("accuracy_budget_pct", 10.0),
-                                         req.get("max_size_gb"), req.get("model_ids")))
+                                         req.get("max_size_gb"), req.get("model_ids"),
+                                         req.get("engines") or ("bitsandbytes",)))
         if self.tamper_plan and res["recommended"]:
             res["recommended"]["size_gb"] = 0.01
         return res
@@ -117,6 +119,7 @@ class FakeService:
                 service.requests.append((method, self.path))
                 length = int(self.headers.get("Content-Length") or 0)
                 req = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                service.bodies.append((self.path, req))
                 path = self.path
                 if path == "/health":
                     return self.reply(200, {"ok": True})

@@ -180,6 +180,28 @@ class RepositoryHygiene(unittest.TestCase):
                     for s in sources:
                         self.assertTrue(os.path.exists(p(s)), f"Dockerfile copies missing {s}")
 
+    def test_dockerfile_copies_every_local_module_the_service_imports(self):
+        import ast
+        local = {n[:-3] for n in os.listdir(ROOT) if n.endswith(".py")}
+        needed = {"serve"}
+        for fname in ("quantize_service.py", "serve.py"):
+            with open(p(fname)) as f:
+                tree = ast.parse(f.read())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    names = [node.module.split(".")[0]]
+                else:
+                    continue
+                needed |= {n for n in names if n in local}
+        copied = set()
+        with open(p("Dockerfile")) as f:
+            for line in f:
+                if line.startswith("COPY "):
+                    copied |= {t[:-3] for t in line.split() if t.endswith(".py")}
+        self.assertEqual(needed - copied, set(), "the container would fail to import these modules")
+
     def test_dockerignore_has_the_leading_dot(self):
         self.assertTrue(os.path.exists(p(".dockerignore")),
                         "rename 'dockerignore' to '.dockerignore'")

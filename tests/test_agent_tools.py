@@ -296,6 +296,21 @@ class McpTools(unittest.TestCase):
         self.assertEqual(out["status"], "FAILED")
         self.assertFalse(os.path.exists(os.path.join(self.dest, "org_model_8.0")))
 
+    def test_engine_choice_is_forwarded(self):
+        mcp_server.submit_quantize_job("org/model", 8.0)
+        mcp_server.submit_quantize_job("org/model", 8.0, "auto", "gguf")
+        mcp_server.quantize_model("org/model", 8.0, "auto", "gguf")
+        bodies = [(path, body["engine"]) for path, body in self.fs.bodies if path in ("/jobs", "/quantize")]
+        self.assertEqual(bodies, [("/jobs", "bitsandbytes"), ("/jobs", "gguf"), ("/quantize", "gguf")])
+
+    def test_plan_models_forwards_the_engines(self):
+        out = mcp_server.plan_models(8.0, 1.0, None, ["bitsandbytes", "gguf"])
+        body = [b for path, b in self.fs.bodies if path == "/plan"][-1]
+        self.assertEqual(body["engines"], ["bitsandbytes", "gguf"])
+        self.assertEqual(out["engines"], ["bitsandbytes", "gguf"])
+        self.assertTrue(out["signature_verified"])
+        self.assertIn("gguf", {r["engine"] for r in out["rejected"]})
+
     def test_the_agent_cannot_choose_where_files_go(self):
         mcp_server.get_quantize_job("job1")
         out = mcp_server.download_artifact("../../etc")      # not a remembered id

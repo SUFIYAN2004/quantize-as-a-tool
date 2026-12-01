@@ -82,5 +82,36 @@ class ReadmeMatchesGguf(unittest.TestCase):
         self.assertLess(gguf["Q3_K_M"]["increase_pct"], gguf["Q4_0"]["increase_pct"])
 
 
+class MemoryHoldsTheMeasuredGgufResults(unittest.TestCase):
+    def test_memory_matches_the_results_file(self):
+        stored = MEMORY["Qwen/Qwen2.5-0.5B"]["gguf"]
+        rows = {r["type"]: r for r in GGUF["rows"]}
+        self.assertEqual(stored["f16_ppl"], rows["f16"]["ppl"])
+        self.assertEqual(stored["chunks"], GGUF["chunks"])
+        self.assertAlmostEqual(stored["f16_gb"], rows["f16"]["size_mb"] / 1000, places=3)
+        self.assertEqual(set(stored["configs"]), {"Q3_K_M", "Q4_K_M", "Q5_K_M", "Q8_0"})
+        for qtype, cfg in stored["configs"].items():
+            self.assertEqual(cfg["ppl_increase_pct"], rows[qtype]["increase_pct"], qtype)
+            self.assertAlmostEqual(cfg["size_gb"], rows[qtype]["size_mb"] / 1000, places=3, msg=qtype)
+
+    def test_the_two_engines_do_not_share_keys(self):
+        entry = MEMORY["Qwen/Qwen2.5-0.5B"]
+        self.assertIn("configs", entry)
+        self.assertNotIn("Q4_K_M", entry["configs"])
+        self.assertNotIn("int8", entry["gguf"]["configs"])
+
+    def test_readme_claim_at_a_10_percent_budget(self):
+        # README: on Qwen2.5-0.5B at 10%, GGUF reaches 0.355 GB where bitsandbytes needs int8 at 0.63 GB.
+        from budget_planner import plan_from_memory
+        plan = plan_from_memory(MEMORY, 10.0, None, ["Qwen/Qwen2.5-0.5B"], ["bitsandbytes", "gguf"])
+        by_engine = {f["engine"]: f for f in plan["fits"]}
+        self.assertEqual((by_engine["gguf"]["config"], by_engine["gguf"]["size_gb"]), ("Q3_K_M", 0.355))
+        self.assertEqual((by_engine["bitsandbytes"]["config"], by_engine["bitsandbytes"]["size_gb"]), ("int8", 0.63))
+        self.assertEqual(plan["smallest"]["engine"], "gguf")
+        # and the 8% case: Q3_K_M (+8.11%) no longer passes, Q4_K_M does
+        plan8 = plan_from_memory(MEMORY, 8.0, None, ["Qwen/Qwen2.5-0.5B"], ["gguf"])
+        self.assertEqual(plan8["fits"][0]["config"], "Q4_K_M")
+
+
 if __name__ == "__main__":
     unittest.main()
