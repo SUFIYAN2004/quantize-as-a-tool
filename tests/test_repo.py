@@ -202,6 +202,19 @@ class RepositoryHygiene(unittest.TestCase):
                     copied |= {t[:-3] for t in line.split() if t.endswith(".py")}
         self.assertEqual(needed - copied, set(), "the container would fail to import these modules")
 
+    def test_skill_file_covers_every_mcp_tool(self):
+        with open(p("mcp_server.py")) as f:
+            source = f.read()
+        tools = re.findall(r"@mcp\.tool\(\)\s+def (\w+)\(", source)
+        self.assertGreaterEqual(len(tools), 6)
+        with open(p("SKILL.md")) as f:
+            skill = f.read()
+        self.assertTrue(skill.startswith("---\nname: quantize-as-a-tool\n"))
+        missing = [t for t in tools if f"`{t}" not in skill]
+        self.assertEqual(missing, [], f"SKILL.md does not mention these tools: {missing}")
+        for status in ("SUCCESS", "NO_CONFIG_MET_BUDGET", "REFUSED", "ENGINE_UNAVAILABLE", "ENGINE_FAILED"):
+            self.assertIn(status, skill)
+
     def test_dockerignore_has_the_leading_dot(self):
         self.assertTrue(os.path.exists(p(".dockerignore")),
                         "rename 'dockerignore' to '.dockerignore'")
