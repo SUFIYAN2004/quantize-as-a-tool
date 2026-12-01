@@ -10,7 +10,7 @@ An agent sends a Hugging Face model ID and an accuracy budget. It gets back the 
 
 ## Project status
 
-A working prototype, tested end to end on a Colab T4 and by over 180 automated tests. It has been tried on six small models (up to 3B parameters) with bitsandbytes (NF4, int8), and has an optional GGUF engine (llama.cpp, CPU) that has measurements for one model. The GGUF engine's logic is tested with fake `llama.cpp` tools, and its first real run through the service is not yet recorded here. The container setup and the MCP server in a desktop client are untested. See [Known limitations](#known-limitations) and the roadmap below for what is not done.
+A working prototype, tested end to end on a Colab T4 and by over 180 automated tests. It has been tried on six small models (up to 3B parameters) with bitsandbytes (NF4, int8), and has an optional GGUF engine (llama.cpp, CPU) that has measurements for one model. The GGUF engine's logic is tested with fake `llama.cpp` tools, and it has had one real run through the service on Colab (Qwen2.5-0.5B at a 10% budget: `Q3_K_M`, 0.355 GB, +8.11%, from cached measurements, downloaded and hash-verified). Measuring a brand-new model on real `llama.cpp` is not yet recorded. The container setup and the MCP server in a desktop client are untested. See [Known limitations](#known-limitations) and the roadmap below for what is not done.
 
 ## Why this exists
 
@@ -460,7 +460,7 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 
 **Not done (future work)**
 
-- A recorded real run of the GGUF engine through the service, GGUF on more models, and GGUF speed. GPTQ and AWQ were not tried.
+- A real run of the GGUF measuring path on a new model, GGUF on more models, and GGUF speed. GPTQ and AWQ were not tried.
 - `llama.cpp` inside the Docker image. The GGUF engine needs it built or mounted separately.
 - Task benchmarks built into the service and run on larger samples. Today the ARC-Easy check is a small manual run.
 - Gemma and Llama. Access was not granted during testing, so no results are claimed.
