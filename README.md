@@ -10,7 +10,7 @@ An agent sends a Hugging Face model ID and an accuracy budget. It gets back the 
 
 ## Project status
 
-A working prototype, tested end to end on a Colab T4 and by over 180 automated tests. It has been tried on six small models (up to 3B parameters) with bitsandbytes (NF4, int8), and has an optional GGUF engine (llama.cpp, CPU) that has measurements for one model. The GGUF engine's logic is tested with fake `llama.cpp` tools, and it has had one real run through the service on Colab (Qwen2.5-0.5B at a 10% budget: `Q3_K_M`, 0.355 GB, +8.11%, from cached measurements, downloaded and hash-verified). Measuring a brand-new model on real `llama.cpp` is not yet recorded. The container setup and the MCP server in a desktop client are untested. See [Known limitations](#known-limitations) and the roadmap below for what is not done.
+A working prototype, tested end to end on a Colab T4 and by over 180 automated tests. It has been tried on six small models (up to 3B parameters) with bitsandbytes (NF4, int8), and has an optional GGUF engine (llama.cpp, CPU) with measurements for five models. The GGUF engine's logic is tested with fake `llama.cpp` tools, and it has had one real run through the service on Colab (Qwen2.5-0.5B at a 10% budget: `Q3_K_M`, 0.355 GB, +8.11%, from cached measurements, downloaded and hash-verified). The service has not yet measured a brand-new model through its GGUF engine on real `llama.cpp`. The five models were measured with the benchmark script instead. The container setup and the MCP server in a desktop client are untested. See [Known limitations](#known-limitations) and the roadmap below for what is not done.
 
 ## Why this exists
 
@@ -68,7 +68,7 @@ flowchart LR
 | GPU lock | Concurrent requests queue instead of fighting over VRAM |
 | Size cap | Models above 3B parameters are refused before any download |
 | Plan before you spend | `POST /plan` answers "which known models fit my size and quality limits?" from the cache, with no GPU, so an agent can decide before it asks for a job |
-| Two engines | `bitsandbytes` (GPU) is the default. `"engine": "gguf"` uses llama.cpp (CPU) and returns a single `.gguf` file. On the one model measured so far it gives smaller files at the same quality loss |
+| Two engines | `bitsandbytes` (GPU) is the default. `"engine": "gguf"` uses llama.cpp (CPU) and returns a single `.gguf` file. On the models measured so far it gives smaller files at a similar or lower quality loss |
 | Async jobs | `POST /jobs` returns a job ID instantly and `GET /jobs/{id}` reports progress, so long runs never hit a tunnel timeout |
 | Per-request output | Each request writes to its own artifact folder |
 | Artifact download | `GET /artifacts/{artifact_id}` returns the finished model as a zip. The `artifact_id` is inside the signed receipt, and a client can check the downloaded weights against the receipt's SHA-256 |
@@ -244,8 +244,50 @@ For comparison, the same model with bitsandbytes in this project (a different ev
 - One model, and about 12,000 tokens, so differences under roughly 1% are noise.
 - The percentages are against each tool's own fp16 baseline and the setups differ, so only the direction is comparable with our other results.
 - GGUF also quantizes the embedding table, which bitsandbytes leaves in fp16, so part of the size gap is not better rounding.
-- The build was CPU-only, so no speed was measured. GGUF's speed advantage is untested here.
+- The Colab build was CPU-only, so this experiment measured no speed. Speed was measured later on a laptop (see below).
 - GGUF is available in the service as an optional second engine, described in the next section.
+
+## GGUF on more models (laptop run)
+
+The benchmark script (`experiments/gguf_benchmark.py`) measured four more models on a laptop (HP Victus, Ryzen 5 5000 series, 16 GB RAM, Radeon RX 5600M used through Vulkan) with llama.cpp release b12870. Same method as above: each type against the fp16 GGUF from the same tool, perplexity on the CPU, 24 chunks of 512 tokens. Raw numbers are in `results/gguf_*.json`.
+
+**File size and perplexity change** (Qwen2.5-0.5B is the Colab run; the laptop run of it differed by about 0.2 points or less):
+
+| Model | f16 | Q3_K_M | Q4_K_M | Q5_K_M | Q8_0 |
+|---|---|---|---|---|---|
+| Qwen/Qwen2.5-0.5B | 994 MB | 355 MB, +8.11% | 398 MB, +2.98% | 420 MB, +1.76% | 531 MB, +0.24% |
+| TinyLlama/TinyLlama-1.1B-Chat-v1.0 | 2201 MB | 548 MB, +4.82% | 668 MB, +1.05% | 782 MB, +0.92% | 1170 MB, -0.25% |
+| Qwen/Qwen2.5-1.5B | 3094 MB | 824 MB, +18.40% | 986 MB, +3.17% | 1125 MB, +0.57% | 1647 MB, -0.17% |
+| HuggingFaceTB/SmolLM2-1.7B | 3425 MB | 860 MB, +23.49% | 1056 MB, +7.00% | 1225 MB, +1.73% | 1820 MB, -0.04% |
+| Qwen/Qwen2.5-Coder-1.5B | 3094 MB | 824 MB, +14.75% | 986 MB, +2.93% | 1125 MB, +0.81% | 1647 MB, -0.14% |
+
+Small negative changes on Q8_0 are noise: the measurement wobbles by roughly 0.3 points, so differences below that mean nothing. `Q3_K_M` is too lossy on the larger models, so at a 10% budget the ladder moves up to `Q4_K_M` there.
+
+**What each engine picks at a 10% quality budget** (bitsandbytes sizes are memory footprints, GGUF sizes are file sizes, and the two setups are not identical, so compare the direction only):
+
+| Model | bitsandbytes | GGUF |
+|---|---|---|
+| Qwen/Qwen2.5-0.5B | int8 0.63 GB (+0.89%) | Q3_K_M 0.355 GB (+8.11%) |
+| TinyLlama/TinyLlama-1.1B-Chat-v1.0 | NF4 0.747 GB (+5.42%) | Q3_K_M 0.548 GB (+4.82%) |
+| Qwen/Qwen2.5-1.5B | NF4 1.122 GB (+8.66%) | Q4_K_M 0.986 GB (+3.17%) |
+| HuggingFaceTB/SmolLM2-1.7B | int8 1.812 GB (+2.64%) | Q4_K_M 1.056 GB (+7.00%) |
+| Qwen/Qwen2.5-Coder-1.5B | n/a | Q4_K_M 0.986 GB (+2.93%) |
+| allenai/OLMo-1B-hf | NF4 0.949 GB (+7.21%) | n/a |
+| microsoft/phi-2 | NF4 1.784 GB (+5.94%) | n/a |
+
+`n/a` means no measurement: Coder-1.5B was only measured with GGUF, OLMo-1B failed in the GGUF run, and Phi-2 is above the GGUF engine's 2B cap.
+
+**Generation speed on that laptop** (tokens per second from `llama-bench`, 2 repetitions, 128 generated tokens; "CPU" is `-ngl 0` and "GPU" is `-ngl 99` through Vulkan):
+
+| Model | f16 CPU | Q4_K_M CPU | f16 GPU | Q4_K_M GPU |
+|---|---|---|---|---|
+| Qwen/Qwen2.5-0.5B | 38.33 | 62.9 | 97.16 | 161.86 |
+| TinyLlama/TinyLlama-1.1B-Chat-v1.0 | 18.57 | 49.51 | 54.23 | 134.58 |
+| Qwen/Qwen2.5-1.5B | 12.98 | 34.42 | 35.83 | 93.7 |
+| HuggingFaceTB/SmolLM2-1.7B | 11.58 | 31.75 | 33.98 | 88.66 |
+| Qwen/Qwen2.5-Coder-1.5B | 12.8 | 34.44 | 35.82 | 93.61 |
+
+Quantized files generated roughly 1.7 to 2.7 times faster than the fp16 GGUF on this machine. This is one laptop, one short benchmark, and no comparison with bitsandbytes. A GPU-backend build can still use the GPU for prompt processing at `-ngl 0`, so treat the CPU column as indicative.
 
 ## GGUF engine (second mode)
 
@@ -263,7 +305,7 @@ Besides bitsandbytes, the service can quantize with `llama.cpp` and return a GGU
 
 The receipt's `artifact_sha256` covers `*.safetensors` and `*.gguf` files, and `hash_scope` says so. Older receipts verify as before.
 
-**Measured so far:** only Qwen2.5-0.5B, seeded into `memory.json` from the experiment above. At a 10% budget the GGUF engine delivers `Q3_K_M` at 0.355 GB (+8.11%), where bitsandbytes needs int8 at 0.63 GB. At 8% it delivers `Q4_K_M` at 0.398 GB. `POST /plan` with `"engines": ["bitsandbytes", "gguf"]` shows both side by side. `recommended` is the lowest quality loss and `smallest` is the smallest file, and they can come from different engines.
+**Measured so far:** five models, in `memory.json` (Qwen2.5-0.5B from the Colab experiment above, four more from a laptop run, described below). On Qwen2.5-0.5B at a 10% budget the GGUF engine delivers `Q3_K_M` at 0.355 GB (+8.11%), where bitsandbytes needs int8 at 0.63 GB. At 8% it delivers `Q4_K_M` at 0.398 GB. `POST /plan` with `"engines": ["bitsandbytes", "gguf"]` shows both side by side. `recommended` is the lowest quality loss and `smallest` is the smallest file, and they can come from different engines.
 
 **Setup (Colab, CPU build, roughly 5 to 10 minutes).** Use absolute paths, and do not run `llama.cpp`'s own `pip install -r`, which can replace your PyTorch.
 
@@ -301,7 +343,7 @@ The second command folds the results into `memory.json` under each model's `gguf
 - The first request for a new model downloads it, converts it to fp16 GGUF and measures each type on the CPU. That takes minutes at least and was not timed on large models, so use `POST /jobs`.
 - It shares the service's single lock with the GPU engine, so only one heavy job runs at a time.
 - `llama.cpp` is not in the Docker image. Build or mount it and set `LLAMA_CPP_DIR`.
-- Speed was not measured. The experiment build was CPU-only.
+- Speed was measured on one laptop only (see below), not through the service and not against bitsandbytes.
 - Part of GGUF's size advantage comes from quantizing the embedding table, which bitsandbytes leaves in fp16, so the sizes are not a pure comparison of rounding methods.
 
 ## Signed validation reports
@@ -451,8 +493,8 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 - **Gated models untested.** The fetcher refuses gated repos by default. Running Gemma or Llama requires accepting the license (and sometimes waiting for manual approval) on the Hugging Face account, plus a read token stored as a secret, never in code or in the repository.
 - **Artifact downloads are basic.** The hash covers the weights only, not `config.json` or the tokenizer files. Artifacts stay on the service's disk until you delete them (there is no cleanup), and a download builds a temporary zip of the same size, so leave free disk. Re-running the same model and budget replaces its folder, so a download at that moment can fail the hash check. Through a free Cloudflare quick tunnel a multi-gigabyte download can be slow. Gemma and Llama licenses apply to compressed copies too.
 - **Small sample.** Six models, all at or below 3B parameters, on one T4.
-- **Speed is unmeasured.** The bitsandbytes formats (NF4, int8) reduce memory but do not speed up generation. GGUF files are meant to run fast in llama.cpp, but no speed was measured here because the build was CPU-only. GPTQ and AWQ were not tried.
-- **The GGUF engine is new.** Only Qwen2.5-0.5B has GGUF measurements (CPU, 24 chunks, a small sample). The first request for a new model is slow, and its sizes are file sizes, not directly comparable with bitsandbytes' memory footprint.
+- **Speed was measured on one laptop only.** The bitsandbytes formats (NF4, int8) reduce memory but do not speed up generation. Quantized GGUF files generated about 2 to 3 times faster than fp16 GGUF on that laptop (see the GGUF laptop run), but that is one machine and one short benchmark, and it was not compared with bitsandbytes. GPTQ and AWQ were not tried.
+- **The GGUF engine is new.** Five models up to 1.7B parameters have GGUF measurements (CPU, 24 chunks, a small sample). OLMo-1B failed at the fp16 baseline step on llama.cpp release b12870 (cause not investigated), so it has none. The first request for a new model is slow, and its sizes are file sizes, not directly comparable with bitsandbytes' memory footprint.
 - **Size accounting.** The Qwen 4-bit figure (about 0.47 GB) was measured with a different method from the other rows. The like-for-like figure from the same method as the rest is 0.45 GB for plain NF4.
 - **Colab is temporary.** The URL, key, downloaded models and artifacts disappear when the runtime resets. `memory.json` in this repository is what carries the measurements over.
 - **Deterministic by design.** The three agents are plain Python classes, so the pipeline is predictable and testable. There is no LLM in the loop.
@@ -473,7 +515,7 @@ quantize_as_a_tool.ipynb   Development notebook (build log)
 
 **Not done (future work)**
 
-- A real run of the GGUF measuring path on a new model, GGUF on more models, and GGUF speed. GPTQ and AWQ were not tried.
+- A run of the service's own GGUF measuring path on a new model, GGUF on more and larger models, and GGUF speed on other machines and against bitsandbytes. GPTQ and AWQ were not tried.
 - `llama.cpp` inside the Docker image. The GGUF engine needs it built or mounted separately.
 - Task benchmarks built into the service and run on larger samples. Today the ARC-Easy check is a small manual run.
 - Gemma and Llama. Access was not granted during testing, so no results are claimed.
