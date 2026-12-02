@@ -1,0 +1,101 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B",
+  "hardware": "HP Victus, Ryzen 5 5000 series, 16 GB, Radeon RX 5600M (Vulkan)",
+  "chunks": 24,
+  "ctx": 512,
+  "rows": [
+    {
+      "type": "f16",
+      "size_mb": 3094,
+      "ppl": 9.33,
+      "increase_pct": 0.0
+    },
+    {
+      "type": "Q3_K_M",
+      "size_mb": 824,
+      "ppl": 11.0469,
+      "increase_pct": 18.4
+    },
+    {
+      "type": "Q4_K_M",
+      "size_mb": 986,
+      "ppl": 9.6259,
+      "increase_pct": 3.17
+    },
+    {
+      "type": "Q5_K_M",
+      "size_mb": 1125,
+      "ppl": 9.3836,
+      "increase_pct": 0.57
+    },
+    {
+      "type": "Q8_0",
+      "size_mb": 1647,
+      "ppl": 9.3145,
+      "increase_pct": -0.17
+    }
+  ],
+  "speed": [
+    {
+      "type": "f16",
+      "ngl": 0,
+      "pp_ts": 323.64,
+      "tg_ts": 12.98
+    },
+    {
+      "type": "f16",
+      "ngl": 99,
+      "pp_ts": 866.93,
+      "tg_ts": 35.83
+    },
+    {
+      "type": "Q3_K_M",
+      "ngl": 0,
+      "pp_ts": 672.39,
+      "tg_ts": 34.01
+    },
+    {
+      "type": "Q3_K_M",
+      "ngl": 99,
+      "pp_ts": 1084.4,
+      "tg_ts": 87.27
+    },
+    {
+      "type": "Q4_K_M",
+      "ngl": 0,
+      "pp_ts": 650.17,
+      "tg_ts": 34.42
+    },
+    {
+      "type": "Q4_K_M",
+      "ngl": 99,
+      "pp_ts": 1190.53,
+      "tg_ts": 93.7
+    },
+    {
+      "type": "Q5_K_M",
+      "ngl": 0,
+      "pp_ts": 563.58,
+      "tg_ts": 30.02
+    },
+    {
+      "type": "Q5_K_M",
+      "ngl": 99,
+      "pp_ts": 1017.21,
+      "tg_ts": 83.44
+    },
+    {
+      "type": "Q8_0",
+      "ngl": 0,
+      "pp_ts": 497.95,
+      "tg_ts": 23.07
+    },
+    {
+      "type": "Q8_0",
+      "ngl": 99,
+      "pp_ts": 1149.63,
+      "tg_ts": 62.14
+    }
+  ],
+  "errors": []
+}

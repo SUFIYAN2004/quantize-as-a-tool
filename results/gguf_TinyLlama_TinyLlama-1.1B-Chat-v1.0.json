@@ -1,0 +1,101 @@
+{
+  "model": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+  "hardware": "HP Victus, Ryzen 5 5000 series, 16 GB, Radeon RX 5600M (Vulkan)",
+  "chunks": 24,
+  "ctx": 512,
+  "rows": [
+    {
+      "type": "f16",
+      "size_mb": 2201,
+      "ppl": 23.9089,
+      "increase_pct": 0.0
+    },
+    {
+      "type": "Q3_K_M",
+      "size_mb": 548,
+      "ppl": 25.0622,
+      "increase_pct": 4.82
+    },
+    {
+      "type": "Q4_K_M",
+      "size_mb": 668,
+      "ppl": 24.1596,
+      "increase_pct": 1.05
+    },
+    {
+      "type": "Q5_K_M",
+      "size_mb": 782,
+      "ppl": 24.1297,
+      "increase_pct": 0.92
+    },
+    {
+      "type": "Q8_0",
+      "size_mb": 1170,
+      "ppl": 23.8503,
+      "increase_pct": -0.25
+    }
+  ],
+  "speed": [
+    {
+      "type": "f16",
+      "ngl": 0,
+      "pp_ts": 452.2,
+      "tg_ts": 18.57
+    },
+    {
+      "type": "f16",
+      "ngl": 99,
+      "pp_ts": 1255.45,
+      "tg_ts": 54.23
+    },
+    {
+      "type": "Q3_K_M",
+      "ngl": 0,
+      "pp_ts": 958.09,
+      "tg_ts": 48.78
+    },
+    {
+      "type": "Q3_K_M",
+      "ngl": 99,
+      "pp_ts": 1595.88,
+      "tg_ts": 140.12
+    },
+    {
+      "type": "Q4_K_M",
+      "ngl": 0,
+      "pp_ts": 946.07,
+      "tg_ts": 49.51
+    },
+    {
+      "type": "Q4_K_M",
+      "ngl": 99,
+      "pp_ts": 1787.17,
+      "tg_ts": 134.58
+    },
+    {
+      "type": "Q5_K_M",
+      "ngl": 0,
+      "pp_ts": 812.01,
+      "tg_ts": 43.15
+    },
+    {
+      "type": "Q5_K_M",
+      "ngl": 99,
+      "pp_ts": 1533.0,
+      "tg_ts": 121.17
+    },
+    {
+      "type": "Q8_0",
+      "ngl": 0,
+      "pp_ts": 716.74,
+      "tg_ts": 32.56
+    },
+    {
+      "type": "Q8_0",
+      "ngl": 99,
+      "pp_ts": 1824.49,
+      "tg_ts": 92.64
+    }
+  ],
+  "errors": []
+}
