@@ -48,7 +48,30 @@
       }
     },
     "fp16_gb": 2.2,
-    "fp16_ppl": 11.073882567844814
+    "fp16_ppl": 11.073882567844814,
+    "gguf": {
+      "f16_ppl": 23.9089,
+      "f16_gb": 2.201,
+      "chunks": 24,
+      "configs": {
+        "Q3_K_M": {
+          "ppl_increase_pct": 4.82,
+          "size_gb": 0.548
+        },
+        "Q4_K_M": {
+          "ppl_increase_pct": 1.05,
+          "size_gb": 0.668
+        },
+        "Q5_K_M": {
+          "ppl_increase_pct": 0.92,
+          "size_gb": 0.782
+        },
+        "Q8_0": {
+          "ppl_increase_pct": -0.25,
+          "size_gb": 1.17
+        }
+      }
+    }
   },
   "microsoft/phi-2": {
     "configs": {
@@ -68,7 +91,30 @@
       }
     },
     "fp16_gb": 3.087,
-    "fp16_ppl": 12.318007407381305
+    "fp16_ppl": 12.318007407381305,
+    "gguf": {
+      "f16_ppl": 9.33,
+      "f16_gb": 3.094,
+      "chunks": 24,
+      "configs": {
+        "Q3_K_M": {
+          "ppl_increase_pct": 18.4,
+          "size_gb": 0.824
+        },
+        "Q4_K_M": {
+          "ppl_increase_pct": 3.17,
+          "size_gb": 0.986
+        },
+        "Q5_K_M": {
+          "ppl_increase_pct": 0.57,
+          "size_gb": 1.125
+        },
+        "Q8_0": {
+          "ppl_increase_pct": -0.17,
+          "size_gb": 1.647
+        }
+      }
+    }
   },
   "HuggingFaceTB/SmolLM2-1.7B": {
     "configs": {
@@ -86,7 +132,30 @@
       }
     },
     "fp16_gb": 3.423,
-    "fp16_ppl": 10.851730677071275
+    "fp16_ppl": 10.851730677071275,
+    "gguf": {
+      "f16_ppl": 8.8666,
+      "f16_gb": 3.425,
+      "chunks": 24,
+      "configs": {
+        "Q3_K_M": {
+          "ppl_increase_pct": 23.49,
+          "size_gb": 0.86
+        },
+        "Q4_K_M": {
+          "ppl_increase_pct": 7.0,
+          "size_gb": 1.056
+        },
+        "Q5_K_M": {
+          "ppl_increase_pct": 1.73,
+          "size_gb": 1.225
+        },
+        "Q8_0": {
+          "ppl_increase_pct": -0.04,
+          "size_gb": 1.82
+        }
+      }
+    }
   },
   "allenai/OLMo-1B-hf": {
     "configs": {
@@ -97,5 +166,31 @@
     },
     "fp16_gb": 2.354,
     "fp16_ppl": 17.462770249911678
+  },
+  "Qwen/Qwen2.5-Coder-1.5B": {
+    "configs": {},
+    "gguf": {
+      "f16_ppl": 10.93,
+      "f16_gb": 3.094,
+      "chunks": 24,
+      "configs": {
+        "Q3_K_M": {
+          "ppl_increase_pct": 14.75,
+          "size_gb": 0.824
+        },
+        "Q4_K_M": {
+          "ppl_increase_pct": 2.93,
+          "size_gb": 0.986
+        },
+        "Q5_K_M": {
+          "ppl_increase_pct": 0.81,
+          "size_gb": 1.125
+        },
+        "Q8_0": {
+          "ppl_increase_pct": -0.14,
+          "size_gb": 1.647
+        }
+      }
+    }
   }
 }
