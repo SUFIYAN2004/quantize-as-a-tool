@@ -55,7 +55,8 @@ class Routing(unittest.TestCase):
         with mock.patch.object(qs, "_quantize_gguf", fake), \
                 mock.patch.object(qs, "quantize_smart", side_effect=AssertionError("wrong engine")):
             out = qs.quantize_endpoint(self.req(engine="gguf"))
-        self.assertEqual(seen, [("org/model", 10.0, os.path.join(self.root, "org_model_10.0_gguf"))])
+        self.assertEqual([(m, b, os.path.normpath(d)) for m, b, d in seen],
+                         [("org/model", 10.0, os.path.normpath(os.path.join(self.root, "org_model_10.0_gguf")))])
         self.assertEqual(out["engine"], "gguf")
         self.assertEqual(out["artifact_id"], "org_model_10.0_gguf")
         self.assertTrue(verify_report(out, qs._PUB_B64))

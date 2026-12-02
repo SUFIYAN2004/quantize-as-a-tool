@@ -46,7 +46,8 @@ class ArtifactIdInReceipt(unittest.TestCase):
         out = self.run_with({"status": "SUCCESS", "model_id": "org/model", "winner": "int8",
                              "attempts": [], "artifact_sha256": "ab" * 32})
         self.assertEqual(out["artifact_id"], "org_model_8.0")
-        self.assertEqual(self.calls, [os.path.join(self.root, "org_model_8.0")])
+        self.assertEqual([os.path.normpath(c) for c in self.calls],
+                         [os.path.normpath(os.path.join(self.root, "org_model_8.0"))])
         self.assertTrue(verify_report(out, qs._PUB_B64))
         out["artifact_id"] = "other_model_8.0"          # the id is inside the signature
         self.assertFalse(verify_report(out, qs._PUB_B64))
