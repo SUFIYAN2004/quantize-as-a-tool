@@ -346,6 +346,22 @@ The second command folds the results into `memory.json` under each model's `gguf
 - Speed was measured on one laptop only (see below), not through the service and not against bitsandbytes.
 - Part of GGUF's size advantage comes from quantizing the embedding table, which bitsandbytes leaves in fp16, so the sizes are not a pure comparison of rounding methods.
 
+## Frontend (Streamlit)
+
+[`app.py`](app.py) is a small page for people who would rather answer questions than call an API. You give a model (or type a Hugging Face ID), your RAM, your graphics card and its memory, what you will use it for, and how much quality you can give up. It answers from `memory.json`:
+
+- how much memory it assumes for the weights (about 70% of graphics memory when there is a GPU, otherwise about 35% of RAM, or a number you set) and which format families your machine can use (bitsandbytes needs an NVIDIA card, GGUF runs anywhere)
+- whether your model fits, in plain words, and if not why (too big, over the quality budget, only measured with a format your machine cannot use, or not measured at all), plus measured models that do fit
+- every measured format of your model with the reason each one does or does not fit
+- a "Compress it" panel that asks a running service to do the work, checks the signed receipt, downloads the file and checks its hash
+
+```
+pip install streamlit requests cryptography
+streamlit run app.py
+```
+
+The logic lives in [`advisor.py`](advisor.py) and is tested against the real measurements. Honest limits: there is no AI agent in it, only rules over measured data. The memory rules are assumptions. A coding preference only points to a model by its name (no coding benchmark exists here). It can only advise about models that were measured. "Compress it" needs a running service, such as the Colab one or a machine with the tools, and it fetches the signing key from that service, so it detects tampering in transit but does not prove who runs the service. The tests run `app.py` against a stand-in for Streamlit, not in a browser.
+
 ## Signed validation reports
 
 Each `SUCCESS` and `NO_CONFIG_MET_BUDGET` result carries a `signed_at` timestamp and a `signature` block:
@@ -449,6 +465,7 @@ What is covered:
 - **Artifact download** (`tests/test_artifacts.py`, `tests/test_agent_tools.py`): the signed `artifact_id`, the zip contents, rejection of traversal, odd ids and symlinks, safe extraction, and a client that checks the signature before downloading and rejects corrupted weights, evil archives, wrong keys, missing artifacts and oversize downloads. Runs against a small fake service with a real signing key.
 - **MCP tools** (against the same fake service, with a stand-in for the `mcp` package): `plan_models`, receipt verification, download end to end, and that the agent cannot pick the destination.
 - **The demo agent** (`demo_agent.py`) end to end, including stopping on a tampered receipt or a corrupted download.
+- **Frontend** (`tests/test_frontend.py`): the memory and engine rules, every verdict (fits, too big, over budget, wrong format family, not measured), that no suggestion ever breaks the limits, the compress flow against a fake service (signature checked before download, corrupted and tampered cases), and `app.py` run end to end against a stand-in for Streamlit.
 - **GGUF engine** (`tests/test_gguf_engine.py`, `tests/test_gguf_service.py`): the ladder logic and caching with fake tools, the `llama.cpp` wrapper with a fake runner (commands, working folders, failed or empty outputs, cached conversion), routing and the size cap in the service, unsigned engine errors, the plan across both engines, and that the hash and the Dockerfile cover the new files. These use fakes. They do not run `llama.cpp`.
 - **Repository checks** (`tests/test_repo.py`): the README's results table and the demo claim match `memory.json`, README links and Dockerfile `COPY` targets exist, `.dockerignore` and `*.pem` in `.gitignore` are present, no secrets or private keys are committed, notebooks carry no widget state, `serve.py` refuses a missing or short API key, and the signature verifier returns `False` (never raises) on malformed input.
 - **HTTP wiring** (`tests/test_http.py`): the same routes through FastAPI. These tests skip themselves when `fastapi` and `httpx` are not installed.
@@ -464,6 +481,7 @@ agent_client.py            Safe, verified artifact download and plan helpers for
 tests/, requirements-dev.txt   Automated tests (no GPU needed), see Tests above
 budget_planner.py          Cache-based planner behind POST /plan, covers both engines (pure Python)
 gguf_engine.py             GGUF engine: llama.cpp convert, quantize and measure (second mode)
+app.py, advisor.py         Streamlit frontend and the tested advice logic behind it
 experiments/               GGUF benchmark (multi-model, speed, resumable) and the merge into memory.json
 SKILL.md                   Instructions for an agent that uses the service (when, how, and what not to claim)
 tests/                     Test suite (no GPU or network needed)
